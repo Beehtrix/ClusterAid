@@ -126,7 +126,7 @@ func readGzippedObject(ctx context.Context, s3Client S3API, bucketName, key stri
 	}
 	defer output.Body.Close()
 
-	content, err := objectstore.Gunzip(output.Body)
+	content, err := objectstore.ReadBackup(key, output.Body)
 	if err != nil {
 		return objectstore.GzippedObject{}, err
 	}

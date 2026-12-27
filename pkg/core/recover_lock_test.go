@@ -412,3 +412,41 @@ func TestRestoreInPlaceHoldsTheLock(t *testing.T) {
 		assertNothingDeleted(t, w)
 	})
 }
+
+func TestControlPlaneRestoreHoldsTheLock(t *testing.T) {
+	t.Run("until it's done", func(t *testing.T) {
+		w, messages := setUpEtcdTest(t)
+		bucket := useLockBucket(t)
+		askControlPlaneConfirm = func(string) error {
+			assert.Equal(t, string(recoverKindControlPlane), bucket.record().Kind)
+			return nil
+		}
+		assert.Empty(t, w.run(t, messages))
+		assert.Nil(t, bucket.content)
+	})
+
+	t.Run("a snapshot that doesn't restore gives it back", func(t *testing.T) {
+		w, messages := setUpEtcdTest(t)
+		bucket := useLockBucket(t)
+		w.fail["cp-1 build"] = errors.New("damaged")
+		assert.Contains(t, w.run(t, messages), "damaged")
+		assert.Nil(t, bucket.content)
+	})
+
+	t.Run("one that stops halfway keeps it", func(t *testing.T) {
+		w, messages := setUpEtcdTest(t)
+		bucket := useLockBucket(t)
+		w.fail["cp-2 stop_control_plane"] = errors.New("still runs")
+		assert.Contains(t, w.run(t, messages), "still runs")
+		assert.NotNil(t, bucket.content)
+	})
+
+	t.Run("another run has it", func(t *testing.T) {
+		w, messages := setUpEtcdTest(t)
+		useLockBucket(t).content = otherLock(t, "other")
+		stubCancel(t)
+		askTakeOverRecoverFn = func(recoveryLockRecord, string) error { return huh.ErrUserAborted }
+		assert.Equal(t, cancelledUnchanged, w.run(t, messages))
+		assert.Empty(t, w.events)
+	})
+}

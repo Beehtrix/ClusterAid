@@ -25,6 +25,7 @@ The documentation is grouped by what you are trying to do.
 - [Upgrade a bare-metal cluster](operations/upgrade-bare-metal.md)
 - [Backup status](operations/backup-status.md)
 - [Recovery drill](operations/recovery-drill.md): restore the databases into a throwaway copy, to prove the backups work
+- [Recover the control plane](operations/recover-control-plane.md): bring etcd back from a snapshot when it lost its quorum
 - [Recover from an unfinished clusterctl move](operations/clusterctl-move-recovery.md): when `cluster bootstrap` or `cluster delete main` stops after a move failed partway
 
 ## Reference

@@ -29,6 +29,7 @@ type recoverKind string
 const (
 	recoverKindDisasterRecovery recoverKind = "disaster-recovery"
 	recoverKindRestoreInPlace   recoverKind = "restore-in-place"
+	recoverKindControlPlane     recoverKind = "control-plane"
 	recoverKindDrill            recoverKind = "drill"
 )
 
@@ -50,6 +51,10 @@ func recoverKindChoices() []recoverKindChoice {
 		{
 			kind: recoverKindDisasterRecovery, name: "The whole cluster",
 			detail: "it's gone: rebuild it from backups", refusal: recoverRefusal,
+		},
+		{
+			kind: recoverKindControlPlane, name: "The control plane",
+			detail: "etcd has no quorum, the workers are fine", refusal: controlPlaneRefusal,
 		},
 		{
 			kind: recoverKindRestoreInPlace, name: "Databases only",

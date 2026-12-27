@@ -155,7 +155,7 @@ func readGzippedJSON(ctx context.Context, bucket VeleroBucket, backup, kind stri
 	if err != nil {
 		return fmt.Errorf("reading %s: %w", key, err)
 	}
-	contents, err = objectstore.Gunzip(bytes.NewReader(contents))
+	contents, err = objectstore.ReadBackup(key, bytes.NewReader(contents))
 	if err != nil {
 		return fmt.Errorf("reading %s: %w", key, err)
 	}

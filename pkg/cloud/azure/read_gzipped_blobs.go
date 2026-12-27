@@ -77,7 +77,7 @@ func readGzippedBlob(ctx context.Context, downloader blobDownloader, containerNa
 	}
 	defer response.Body.Close()
 
-	content, err := objectstore.Gunzip(response.Body)
+	content, err := objectstore.ReadBackup(name, response.Body)
 	if err != nil {
 		return objectstore.GzippedObject{}, err
 	}

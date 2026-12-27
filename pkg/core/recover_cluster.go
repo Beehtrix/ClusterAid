@@ -87,6 +87,11 @@ func RecoverCluster(ctx context.Context, args RecoverClusterArgs) {
 		leftovers.keepManagementCluster = true
 		restoreInPlace(ctx, args)
 
+	case recoverKindControlPlane:
+		// This run makes nothing on this machine.
+		leftovers.keepAll = true
+		recoverControlPlane(ctx, args)
+
 	case recoverKindDrill:
 		// A drill cleans up after itself, on Ctrl+C too. What's here besides belongs to the live cluster.
 		leftovers.keepAll = true
