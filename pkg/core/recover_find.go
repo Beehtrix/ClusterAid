@@ -25,6 +25,8 @@ const (
 	engineMongoDB    = "MongoDB"
 	engineOpenSearch = "OpenSearch"
 
+	kindApplication = "Application"
+
 	kindObjectStore = "ObjectStore"
 )
 
@@ -80,7 +82,7 @@ func findData(ctx context.Context, repos appRepos) (foundData, error) {
 			return foundData{}, fmt.Errorf("looking for %s's databases: %w", app.Name, err)
 		}
 	}
-	data.listSharedNames()
+	data.listShared()
 	return data, nil
 }
 
@@ -144,7 +146,7 @@ func (d *foundData) addPostgres(
 	}
 	valuesFile, inClusterDir := lastValuesFile(app, repos)
 	revision, hasRevision := parseRevision(backups.server)
-	if !backedUp || !inClusterDir || !hasRevision || backups.bucket == "" {
+	if !backedUp || !inClusterDir || !hasRevision || backups.bucket == "" || cluster.GetName() != found.clusterName() {
 		d.unrestored = append(d.unrestored, listed)
 		return nil
 	}
@@ -166,17 +168,20 @@ func (d *foundData) addPostgres(
 	return nil
 }
 
-// listSharedNames only lists databases that share their name: the plan and the report go by it.
-func (d *foundData) listSharedNames() {
+// listShared only lists databases that share their name, which the plan and the report go by, or
+// their values file: one's restore settings would change the other too.
+func (d *foundData) listShared() {
 	count := map[string]int{}
 	for _, database := range clusterDatabases() {
 		count[database.instance]++
 	}
+	inFile := map[string]int{}
 	for _, database := range d.databases {
 		count[database.instance]++
+		inFile[database.ValuesFile]++
 	}
 	d.databases = slices.DeleteFunc(d.databases, func(database foundDatabase) bool {
-		if count[database.instance] == 1 {
+		if count[database.instance] == 1 && inFile[database.ValuesFile] == 1 {
 			return false
 		}
 		d.unrestored = append(d.unrestored, unrestoredDatabase{

@@ -78,7 +78,7 @@ func clusterApps(ctx context.Context, repos appRepos) ([]argoCDV1Alpha1.Applicat
 	}
 	var apps []argoCDV1Alpha1.Application
 	for _, object := range objects {
-		if object.GetKind() != "Application" || object.GroupVersionKind().Group != "argoproj.io" {
+		if object.GetKind() != kindApplication || object.GroupVersionKind().Group != "argoproj.io" {
 			continue
 		}
 		var app argoCDV1Alpha1.Application

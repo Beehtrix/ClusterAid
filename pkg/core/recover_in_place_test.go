@@ -165,6 +165,7 @@ func setUpInPlaceTest(t *testing.T) *inPlaceWorld {
 	savedPick, savedAgain, savedConfirm := askInPlaceRestore, askChooseAgain, askInPlaceConfirm
 	savedPoll, savedSeen, savedDelete := restorePollInterval, gitChangeSeenTimeout, databaseDeleteTimeout
 	savedRestore, savedRestart := databaseRestoreTimeout, appRestartTimeout
+	savedWhich, savedData := askWhichDatabases, readAppDataFn
 	savedFailed, savedPoint, savedLogs := askAfterFailedRestore, askAnotherPoint, lastLoggedErrorFn
 	t.Cleanup(func() {
 		connectToRunningClusterFn, readUnfinishedPlanFn, readDatabaseInventoryFn = savedConnect, savedUnfinished, savedInventory
@@ -175,11 +176,13 @@ func setUpInPlaceTest(t *testing.T) *inPlaceWorld {
 		restorePollInterval, gitChangeSeenTimeout, databaseDeleteTimeout = savedPoll, savedSeen, savedDelete
 		databaseRestoreTimeout, appRestartTimeout = savedRestore, savedRestart
 		askAfterFailedRestore, askAnotherPoint, lastLoggedErrorFn = savedFailed, savedPoint, savedLogs
+		askWhichDatabases, readAppDataFn = savedWhich, savedData
 	})
 	askAfterFailedRestore = func(databaseRestore, bool, bool) (failedRestoreChoice, error) {
 		t.Fatal("asked about a failed restore")
 		return "", nil
 	}
+	readAppDataFn = func(context.Context) (foundData, error) { return foundData{}, nil }
 	lastLoggedErrorFn = func(context.Context, string, string) (string, error) { return "", nil }
 	globals.LogFilePath = filepath.Join(t.TempDir(), "run.log")
 	t.Cleanup(func() { globals.LogFilePath = "" })
@@ -275,6 +278,7 @@ func savedReport(t *testing.T) string {
 // pick has the operator restore these databases to their latest point, and leave the others.
 func (w *inPlaceWorld) pick(t *testing.T, instances ...string) {
 	t.Helper()
+	askWhichDatabases = func([]inPlaceChoice, []unrestoredDatabase) ([]string, error) { return instances, nil }
 	askInPlaceRestore = func(inventory databaseInventory, _ huh.Option[restorePoint], _ string) (databaseRestore, bool, error) {
 		for _, instance := range instances {
 			if inventory.instance == instance {
@@ -652,17 +656,20 @@ func TestRestoreInPlaceLeavesK3dAlone(t *testing.T) {
 func TestAutomaticSyncCommits(t *testing.T) {
 	useRecoveryConfig(t, constants.OldestDatabaseRecoveryKubeAidVersion)
 	_, clusterDir, workTree := initClusterFolder(t)
-	file := filepath.Join(clusterDir, appManifestFile(constants.ArgoCDAppKeycloakx))
+	file := filepath.Join(clusterDir, "argocd-apps", "templates", "single-sign-on.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
-	original := "metadata:\n  name: keycloakx\nspec:\n  syncPolicy:\n    automated:\n      prune: true\n    syncOptions:\n      - CreateNamespace=true\n"
+	original := "kind: Application\nmetadata:\n  name: keycloakx\nspec:\n  syncPolicy:\n    automated:\n      prune: true\n    syncOptions:\n      - CreateNamespace=true\n"
 	require.NoError(t, os.WriteFile(file, []byte(original), 0o600))
 	automated := func() any {
 		return subMap(t, subMap(t, readYAML(t, file), "spec"), "syncPolicy")["automated"]
 	}
 
 	savedCommit, savedSync, savedAutomatic, savedPoll := commitToKubeAidConfigFn, syncArgoCDAppFn, appSyncsAutomaticallyFn, restorePollInterval
+	savedAnnotation := appHasAnnotationFn
+	appHasAnnotationFn = func(context.Context, client.Client, string, string) (bool, error) { return false, nil }
 	t.Cleanup(func() {
 		commitToKubeAidConfigFn, syncArgoCDAppFn, appSyncsAutomaticallyFn, restorePollInterval = savedCommit, savedSync, savedAutomatic, savedPoll
+		appHasAnnotationFn = savedAnnotation
 	})
 	on := true
 	appSyncsAutomaticallyFn = func(context.Context, client.Client, string) (bool, error) { return on, nil }
@@ -672,7 +679,6 @@ func TestAutomaticSyncCommits(t *testing.T) {
 	}
 
 	plan := *unfinishedKeycloak()
-	plan.Databases[0].AutomaticSync = true
 	require.NoError(t, turnOffAutomaticSync(context.Background(), nil, true, plan))
 	assert.Equal(t, map[string]any{"prune": true, "enabled": false}, automated())
 	assert.Equal(t, map[string]any{automaticSyncOffAnnotation: "true"}, subMap(t, readYAML(t, file), "metadata")["annotations"])
@@ -755,7 +761,6 @@ func TestInPlaceScreens(t *testing.T) {
 		t.Helper()
 		var picked restorePoint
 		list := inPlaceQuestion(inventory, leave, now, &picked)
-		assert.Equal(t, restorePoint{}, list.GetValue(), "pressing Enter at once leaves the database")
 		got := focusedView(list)
 		t.Log("\n" + got)
 		assertFitsScreen(t, got)
@@ -769,7 +774,7 @@ func TestInPlaceScreens(t *testing.T) {
 		return got
 	}
 
-	t.Run("leaving the database is the default", func(t *testing.T) {
+	t.Run("the latest point is the default", func(t *testing.T) {
 		inventory := netbirdInventory
 		inventory.BaseBackups = nil
 		for day := range 30 {
@@ -778,9 +783,9 @@ func TestInPlaceScreens(t *testing.T) {
 		heading := databaseHeading(testNetBird, 2, 2)
 		t.Log("\n" + heading)
 		assertFitsScreen(t, heading)
-		got := question(t, inventory, restorePointOption("Leave as is", "", "it keeps running", restorePoint{}))
+		got := question(t, inventory, huh.Option[restorePoint]{})
 		assert.Contains(t, got, "Restore it to which point?   (times in UTC)")
-		assert.Contains(t, got, "> Leave as is     it keeps running")
+		assert.Contains(t, got, "> Latest")
 		for _, option := range restorePointOptions(inventory, now) {
 			assert.Contains(t, got, option.Key)
 			assert.NotEqual(t, restorePoint{}, option.Value, "only the first option may be the list's zero value")
@@ -788,8 +793,8 @@ func TestInPlaceScreens(t *testing.T) {
 	})
 
 	t.Run("a database without a backup", func(t *testing.T) {
-		got := question(t, databaseWithoutBackup(), restorePointOption("Leave as is", "", "it keeps running", restorePoint{}))
-		assert.Contains(t, got, "> Leave as is")
+		got := question(t, databaseWithoutBackup(), restorePointOption("Earlier choice", "", "started empty", restorePoint{}))
+		assert.Contains(t, got, "> Earlier choice")
 		assert.Contains(t, got, "  Start empty")
 	})
 
@@ -819,7 +824,7 @@ func TestInPlaceScreens(t *testing.T) {
 		for _, want := range []string{
 			"KEYCLOAK   back to 23 Dec 09:00 UTC",
 			"           loses everything after that",
-			"NETBIRD    left as is",
+			"Others     left as they are",
 			"Down       Keycloak, until the restore is done",
 			"Access     NetBird may not connect devices",
 			"Deletes    Keycloak's database and disks, never a backup",

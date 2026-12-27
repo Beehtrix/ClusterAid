@@ -88,20 +88,26 @@ func readAppInventories(
 ) (inventories []databaseInventory, unread []unrestoredDatabase, err error) {
 	for _, database := range databases {
 		inventory, err := readInventoryAsking(ctx, database.backedUpDatabase, database.revision, canAsk)
-		if errors.Is(err, huh.ErrUserAborted) {
+		if isAborted(err) {
 			return nil, nil, err
 		}
 		if err != nil {
-			unread = append(unread, unrestoredDatabase{
-				name: database.instance, engine: enginePostgres, unreadable: true,
-				backups: fmt.Sprintf("s3://%s/%s", database.Bucket, strings.TrimSuffix(database.backupFolder(database.revision), "/")),
-			})
+			unread = append(unread, unreadableDatabase(database))
 			continue
 		}
 		inventories = append(inventories, inventory)
 	}
 	return inventories, unread, nil
 }
+
+func unreadableDatabase(database foundDatabase) unrestoredDatabase {
+	return unrestoredDatabase{
+		name: database.instance, engine: enginePostgres, unreadable: true,
+		backups: fmt.Sprintf("s3://%s/%s", database.Bucket, strings.TrimSuffix(database.backupFolder(database.revision), "/")),
+	}
+}
+
+func isAborted(err error) bool { return errors.Is(err, huh.ErrUserAborted) }
 
 // askBucketKeys returns nil when the operator has no keys for the bucket. Tests replace it.
 var askBucketKeys = func(bucket, database string) (*config.S3Credentials, error) {

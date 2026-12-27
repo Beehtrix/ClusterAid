@@ -131,7 +131,7 @@ func TestInPlaceReport(t *testing.T) {
 		run.plan.Databases = run.plan.Databases[:1]
 		got := rendered(t, inPlaceReport(run, nil, 14*time.Minute))
 		for _, want := range []string{
-			"✓ Restored in 14m ", "keycloak  ✓ back to 26 Dec 11:46 UTC or later", "netbird   left as it was",
+			"✓ Restored in 14m ", "keycloak  ✓ back to 26 Dec 11:46 UTC or later", "Others    left as they were",
 			"check that your users are there", "keycloakx as OutOfSync", "backup status",
 		} {
 			assert.Contains(t, got, want)

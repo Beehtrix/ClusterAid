@@ -95,12 +95,12 @@ func TestChooseRecoverKind(t *testing.T) {
 		assert.Empty(t, *asked)
 	})
 
-	t.Run("nothing to choose without database backups", func(t *testing.T) {
+	t.Run("an app may have database backups when ClusterAid's own don't", func(t *testing.T) {
 		asked := setUp(t)
 		config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups = nil
 		kind, _ := chooseRecoverKind(context.Background(), RecoverClusterArgs{})
-		assert.Equal(t, recoverKindDisasterRecovery, kind)
-		assert.Empty(t, *asked)
+		assert.Equal(t, recoverKindRestoreInPlace, kind)
+		assert.Len(t, *asked, 1)
 	})
 
 	t.Run("offers only what works on the provider", func(t *testing.T) {

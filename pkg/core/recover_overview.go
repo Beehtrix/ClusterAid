@@ -107,12 +107,7 @@ var readClusterFolderFn = func(ctx context.Context) (clusterFolder, error) {
 	_ = git.CloneRepo(ctx, config.ParsedGeneralConfig.Forks.KubeaidConfigFork.URL, auth)
 	// The check bootstrap would do later, done while nothing has changed yet.
 	cloneAndCheckKubeAidFn(ctx, auth, true, true)
-	forks := config.ParsedGeneralConfig.Forks
-	data, err := findData(ctx, appRepos{
-		kubeAidURL: forks.KubeaidFork.URL, kubeAidDir: utils.GetKubeAidDir(),
-		configURL: forks.KubeaidConfigFork.URL, configDir: utils.GetKubeAidConfigDir(),
-		clusterDir: utils.GetClusterDir(),
-	})
+	data, err := findData(ctx, clusterAppRepos())
 	if err != nil {
 		return clusterFolder{}, err
 	}

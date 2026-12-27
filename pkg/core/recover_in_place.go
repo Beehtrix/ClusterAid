@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -319,7 +320,7 @@ func pickRestoreInPlace(ctx context.Context, clusterClient client.Client, unfini
 			return recoveryPlan{}, false, err
 		}
 		if !again {
-			return *unfinished, true, nil
+			return *unfinished, true, askForBucketKeys(ctx, *unfinished)
 		}
 	}
 
@@ -328,16 +329,21 @@ func pickRestoreInPlace(ctx context.Context, clusterClient client.Client, unfini
 		Kind:    string(recoverKindRestoreInPlace),
 		Created: time.Now().UTC().Truncate(time.Second),
 	}
-	databases := backedUpDatabases()
-	for i, database := range databases {
-		heading := databaseHeading(database, i+1, len(databases))
-		restore, picked, err := pickDatabaseInPlace(ctx, clusterClient, database, earlierRestore(unfinished, database), heading)
+	choices, notListed, err := inPlaceChoices(ctx, clusterClient, unfinished)
+	if err != nil {
+		return recoveryPlan{}, false, err
+	}
+	picked, err := pickDatabases(choices, notListed)
+	if err != nil {
+		return recoveryPlan{}, false, err
+	}
+	for i, choice := range picked {
+		heading := databaseHeading(choice.inventory.backedUpDatabase, i+1, len(picked))
+		restore, err := pickRestorePointInPlace(ctx, clusterClient, choice, heading)
 		if err != nil {
 			return recoveryPlan{}, false, err
 		}
-		if picked {
-			plan.Databases = append(plan.Databases, restore)
-		}
+		plan.Databases = append(plan.Databases, restore)
 	}
 	return plan, false, nil
 }
@@ -354,71 +360,66 @@ func earlierRestore(unfinished *recoveryPlan, database backedUpDatabase) *databa
 	return nil
 }
 
-// pickDatabaseInPlace asks for one database. Leaving it as it is keeps the unfinished restore it's
-// in, if any.
-func pickDatabaseInPlace(ctx context.Context, clusterClient client.Client, database backedUpDatabase, earlier *databaseRestore,
-	heading string,
-) (restore databaseRestore, picked bool, err error) {
+// pickRestorePointInPlace asks what to restore one database to. A database of an unfinished run can
+// keep the restore it's in.
+func pickRestorePointInPlace(ctx context.Context, clusterClient client.Client, choice inPlaceChoice, heading string,
+) (databaseRestore, error) {
+	database, revision := choice.inventory.backedUpDatabase, choice.inventory.Revision
 	running, err := getDatabaseCluster(ctx, clusterClient, database)
 	if err != nil {
-		return databaseRestore{}, false, err
+		return databaseRestore{}, err
 	}
 	runningRevision := 0
 	if running != nil {
 		runningRevision = backupRevision(running)
 	}
 
-	revision := databaseBackupValues(database.instance).Revision
-	leave := restorePointOption("Leave as is", "", "it isn't running", restorePoint{})
-	switch {
-	case earlier != nil:
-		// The folder the unfinished restore reads, since general.yaml already has the new one.
-		revision = earlier.OldRevision
-		leave = restorePointOption("Earlier choice", "", earlier.describe(), restorePoint{})
-
-	case running != nil:
-		if runningRevision != 0 && runningRevision != revision {
-			return databaseRestore{}, false, fmt.Errorf("the running %s database backs up to revision-%d, but %s says "+
-				"revision-%d. Set cloud.disasterRecovery.databaseBackups.revisions.%s to %d there, then run recover again",
-				database.instance, runningRevision, globals.GeneralConfigFilePath(), revision, database.instance, runningRevision)
-		}
-		leave = restorePointOption("Leave as is", "", "it keeps running", restorePoint{})
+	var keep huh.Option[restorePoint]
+	if choice.earlier != nil {
+		keep = restorePointOption("Earlier choice", "", choice.earlier.describe(), restorePoint{})
+	}
+	if choice.earlier == nil && runningRevision != 0 && runningRevision != revision {
+		return databaseRestore{}, otherRevisionRuns(database, runningRevision, revision)
 	}
 
-	var inventory databaseInventory
-	progress.While(os.Stderr, readingDatabaseBackups, func() { inventory, err = readDatabaseInventoryFn(ctx, database, revision) })
+	restore, picked, err := askInPlaceRestore(choice.inventory, keep, heading)
 	if err != nil {
-		return databaseRestore{}, false, fmt.Errorf("reading the database backups: %w", err)
-	}
-	restore, picked, err = askInPlaceRestore(inventory, leave, heading)
-	if err != nil {
-		return databaseRestore{}, false, err
+		return databaseRestore{}, err
 	}
 	if !picked {
-		if earlier == nil {
-			return databaseRestore{}, false, nil
-		}
-		return *earlier, true, nil
+		return *choice.earlier, nil
 	}
 
 	restore.OldRevision = revision
 	restore.NewRevision, err = nextEmptyRevision(ctx, database, max(revision, runningRevision))
 	if err != nil {
-		return databaseRestore{}, false, err
+		return databaseRestore{}, err
 	}
 	if running != nil {
 		restore.ClusterUID = running.GetUID()
 	}
 	automatic, err := appSyncsAutomaticallyFn(ctx, clusterClient, databaseApp(database))
 	if err != nil {
-		return databaseRestore{}, false, err
+		return databaseRestore{}, err
 	}
 	turnedOff, err := appHasAnnotationFn(ctx, clusterClient, databaseApp(database), automaticSyncOffAnnotation)
 	if err != nil {
-		return databaseRestore{}, false, err
+		return databaseRestore{}, err
 	}
 	restore.AutomaticSync = automatic || turnedOff
-	return restore, true, nil
+	return restore, nil
+}
+
+// otherRevisionRuns is for a database that doesn't back up to the folder git says.
+func otherRevisionRuns(database backedUpDatabase, running, revision int) error {
+	if database.App != "" {
+		return fmt.Errorf("the running %s database backs up to revision-%d, but %s says revision-%d. Set "+
+			"global.postgresql.revision to %d there, then run recover again",
+			database.instance, running, path.Base(database.ValuesFile), revision, running)
+	}
+	return fmt.Errorf("the running %s database backs up to revision-%d, but %s says "+
+		"revision-%d. Set cloud.disasterRecovery.databaseBackups.revisions.%s to %d there, then run recover again",
+		database.instance, running, globals.GeneralConfigFilePath(), revision, database.instance, running)
 }
 
 // maxRevisionsTried stops the search for an empty folder on a store that lists something for all.
@@ -439,18 +440,18 @@ func nextEmptyRevision(ctx context.Context, database backedUpDatabase, after int
 	return 0, fmt.Errorf("found no empty backup folder for %s after revision-%d", database.instance, after)
 }
 
-// askInPlaceRestore is the per-database screen: the restore points, after leaving it as it is.
+// askInPlaceRestore is the per-database screen: the restore points, after keep, if it has a text.
 // Tests replace it.
-var askInPlaceRestore = func(inventory databaseInventory, leave huh.Option[restorePoint], heading string) (databaseRestore, bool, error) {
+var askInPlaceRestore = func(inventory databaseInventory, keep huh.Option[restorePoint], heading string) (databaseRestore, bool, error) {
 	fmt.Println(heading)
 
 	var picked restorePoint
-	question := inPlaceQuestion(inventory, leave, time.Now(), &picked)
+	question := inPlaceQuestion(inventory, keep, time.Now(), &picked)
 	if err := ui.NewForm(huh.NewGroup(question)).Run(); err != nil {
 		return databaseRestore{}, false, err
 	}
 	if picked == (restorePoint{}) {
-		fmt.Print("  ✓ not changed\n\n")
+		fmt.Print("  ✓ the earlier choice\n\n")
 		return databaseRestore{}, false, nil
 	}
 	restore, err := restoreTo(inventory, picked)
@@ -461,9 +462,13 @@ var askInPlaceRestore = func(inventory databaseInventory, leave huh.Option[resto
 	return restore, true, nil
 }
 
-func inPlaceQuestion(inventory databaseInventory, leave huh.Option[restorePoint], now time.Time, picked *restorePoint,
+func inPlaceQuestion(inventory databaseInventory, keep huh.Option[restorePoint], now time.Time, picked *restorePoint,
 ) *huh.Select[restorePoint] {
-	options := append([]huh.Option[restorePoint]{leave}, restorePointOptions(inventory, now)...)
+	options := restorePointOptions(inventory, now)
+	if keep.Key != "" {
+		options = slices.Insert(options, 0, keep)
+	}
+	*picked = options[0].Value
 	return restorePointList(inventory, options, picked)
 }
 
@@ -504,16 +509,28 @@ func planApps(plan recoveryPlan) []string {
 // inPlaceBoxWidth is how wide the lines in a restore in place's boxes get, to fit 68 columns.
 const inPlaceBoxWidth = 64
 
-func inPlaceField(label, value string) string {
+// labelWidth lines a box's values up behind the longest database name.
+func labelWidth(plan recoveryPlan) int {
+	width := 11
+	for _, restore := range plan.Databases {
+		width = max(width, len(restore.Instance)+2)
+	}
+	return width
+}
+
+func inPlaceField(labels int, label, value string) string {
 	width := inPlaceBoxWidth
 	if terminal := ui.BoxContentWidth(); terminal > 0 {
 		width = min(width, terminal)
 	}
-	return ui.Hang(ui.Field(label, 11, ""), value, width)
+	return ui.Hang(ui.Field(label, labels, ""), value, width)
 }
 
 // title is the database's app, as people write it.
 func (d backedUpDatabase) title() string {
+	if d.App != "" {
+		return d.instance
+	}
 	if d.instance == constants.PostgresInstanceNetBird {
 		return "NetBird"
 	}
@@ -525,25 +542,28 @@ func planTitles(plan recoveryPlan) string {
 	for _, restore := range plan.Databases {
 		titles = append(titles, restore.database.title())
 	}
-	return strings.Join(titles, " and ")
+	return joinNames(titles)
 }
 
-// databaseBoxLines says what happens to each database, those left alone included.
+func joinNames(names []string) string {
+	if len(names) < 3 {
+		return strings.Join(names, " and ")
+	}
+	last := len(names) - 1
+	return strings.Join(names[:last], ", ") + " and " + names[last]
+}
+
+// databaseBoxLines says what happens to each database.
 func databaseBoxLines(plan recoveryPlan, second func(databaseRestore) string) []string {
+	labels := labelWidth(plan)
 	var lines []string
-	for _, database := range backedUpDatabases() {
-		label := strings.ToUpper(database.instance)
-		restore := earlierRestore(&plan, database)
-		if restore == nil {
-			lines = append(lines, inPlaceField(label, "left as is"))
-			continue
-		}
-		lines = append(lines, inPlaceField(label, restore.describe()))
-		if text := second(*restore); text != "" {
-			lines = append(lines, inPlaceField("", text))
+	for _, restore := range plan.Databases {
+		lines = append(lines, inPlaceField(labels, strings.ToUpper(restore.Instance), restore.describe()))
+		if text := second(restore); text != "" {
+			lines = append(lines, inPlaceField(labels, "", text))
 		}
 	}
-	return lines
+	return append(lines, inPlaceField(labels, "Others", "left as they are"))
 }
 
 // loss is what a restore loses besides what describe says.
@@ -563,9 +583,12 @@ func (r databaseRestore) loss() string {
 
 // inPlaceBoxLines is a restore in place's plan, as the box before the confirm shows it.
 func inPlaceBoxLines(plan recoveryPlan, skipPRWorkflow bool) []string {
-	deletes := "both databases and their disks, never a backup"
-	if len(plan.Databases) == 1 {
+	deletes := fmt.Sprintf("%d databases and their disks, never a backup", len(plan.Databases))
+	switch len(plan.Databases) {
+	case 1:
 		deletes = planTitles(plan) + "'s database and disks, never a backup"
+	case 2:
+		deletes = "both databases and their disks, never a backup"
 	}
 	commits := 2
 	if len(automaticSyncApps(plan)) > 0 {
@@ -581,27 +604,54 @@ func unfinishedBoxLines(plan recoveryPlan, skipPRWorkflow bool) []string {
 }
 
 func restoreBoxLines(plan recoveryPlan, deletes string, commits int, skipPRWorkflow bool) []string {
+	labels := labelWidth(plan)
 	lines := append(databaseBoxLines(plan, databaseRestore.loss), "",
-		inPlaceField("Down", planTitles(plan)+", until the restore is done"))
+		inPlaceField(labels, "Down", planTitles(plan)+", until the restore is done"))
 	// Without Keycloak nobody can log in to NetBird, so either one can cut devices off.
-	if config.VPNClusterEnabled() {
-		lines = append(lines, inPlaceField("Access",
+	cutsOff := slices.ContainsFunc(plan.Databases, func(restore databaseRestore) bool { return restore.database.App == "" })
+	if cutsOff && config.VPNClusterEnabled() {
+		lines = append(lines, inPlaceField(labels, "Access",
 			ui.Warning("NetBird may not connect devices meanwhile: have another way in to the cluster")))
 	}
 	merges := pluralize(commits, "pull request")
 	if skipPRWorkflow {
 		merges = "none: " + pluralize(commits, "commit") + " pushed to the default branch"
 	}
-	return append(lines, inPlaceField("Deletes", deletes), inPlaceField("Merges", merges))
+	return append(lines, inPlaceField(labels, "Deletes", deletes), inPlaceField(labels, "Merges", merges))
 }
 
 // automaticSyncOffAnnotation marks an App whose automatic sync recover turned off, so a later run
 // turns it back on, but leaves one the operator turned off alone.
 const automaticSyncOffAnnotation = "clusteraid.obmondo.com/automatic-sync-off-by-recover"
 
-// appManifestFile is the App itself in the cluster's folder, where its automatic sync is set.
-func appManifestFile(app string) string {
-	return "argocd-apps/templates/" + app + ".yaml"
+// appManifestFile is the App itself in the cluster's folder, where its automatic sync is set. An app
+// ClusterAid didn't make can be in a file of any name.
+func appManifestFile(clusterDir, app string) (string, error) {
+	folder := path.Join(clusterDir, "argocd-apps", "templates")
+	if file := path.Join(folder, app+".yaml"); isAppManifest(file, app) {
+		return file, nil
+	}
+	files, err := filepath.Glob(path.Join(folder, "*.y*ml"))
+	if err != nil {
+		return "", fmt.Errorf("listing the apps in kubeaid-config: %w", err)
+	}
+	for _, file := range files {
+		if isAppManifest(file, app) {
+			return file, nil
+		}
+	}
+	return "", fmt.Errorf("finding the %s app in kubeaid-config: no file in argocd-apps/templates holds only it", app)
+}
+
+// isAppManifest reports whether the file holds this App and nothing else, so editing it changes
+// nothing else.
+func isAppManifest(file, app string) bool {
+	content, err := os.ReadFile(file) //nolint:gosec // In a clone of the operator's own repo.
+	if err != nil {
+		return false
+	}
+	objects, err := parseObjects(content)
+	return err == nil && len(objects) == 1 && objects[0].GetKind() == kindApplication && objects[0].GetName() == app
 }
 
 const (
@@ -614,11 +664,18 @@ const (
 // commit 1 would otherwise reach a running database, which would write into its new backup folder.
 func turnOffAutomaticSync(ctx context.Context, clusterClient client.Client, skipPRWorkflow bool, plan recoveryPlan) error {
 	var automatic []string
-	for _, app := range planApps(plan) {
+	for i := range plan.Databases {
+		app := databaseApp(plan.Databases[i].database)
 		on, err := appSyncsAutomaticallyFn(ctx, clusterClient, app)
 		if err != nil {
 			return err
 		}
+		turnedOff, err := appHasAnnotationFn(ctx, clusterClient, app, automaticSyncOffAnnotation)
+		if err != nil {
+			return err
+		}
+		// A rebuild that left this database didn't look at it, and the last commit turns it back on.
+		plan.Databases[i].AutomaticSync = plan.Databases[i].AutomaticSync || on || turnedOff
 		if on {
 			automatic = append(automatic, app)
 		}
@@ -631,9 +688,9 @@ func turnOffAutomaticSync(ctx context.Context, clusterClient client.Client, skip
 	err := commitToKubeAidConfigFn(ctx, skipPRWorkflow, "automatic sync off during the recovery",
 		func(ctx context.Context, clusterDir, _ string, _ *goGit.Worktree) error {
 			for _, app := range automatic {
-				file := path.Join(clusterDir, appManifestFile(app))
-				if _, err := os.Stat(file); err != nil {
-					return fmt.Errorf("finding the %s app in kubeaid-config: %w", app, err)
+				file, err := appManifestFile(clusterDir, app)
+				if err != nil {
+					return err
 				}
 				if err := yqEdit(ctx, file, automaticSyncOff); err != nil {
 					return err
@@ -667,7 +724,7 @@ func syncApplications(ctx context.Context, apps []string) error {
 	var resources []*argoCDV1Aplha1.SyncOperationResource
 	for _, app := range apps {
 		resources = append(resources, &argoCDV1Aplha1.SyncOperationResource{
-			Group: argoCDV1Aplha1.ApplicationSchemaGroupVersionKind.Group, Kind: "Application", Name: app,
+			Group: argoCDV1Aplha1.ApplicationSchemaGroupVersionKind.Group, Kind: kindApplication, Name: app,
 		})
 	}
 	if err := syncArgoCDAppFn(ctx, constants.ArgoCDAppRoot, resources); err != nil {
@@ -691,7 +748,11 @@ func automaticSyncApps(plan recoveryPlan) []string {
 func (r *databaseRestores) finishInPlace() clusterFolderChange {
 	return func(ctx context.Context, clusterDir, relativeDir string, workTree *goGit.Worktree) error {
 		for _, app := range automaticSyncApps(r.restored()) {
-			if err := yqEdit(ctx, path.Join(clusterDir, appManifestFile(app)), automaticSyncOn); err != nil {
+			file, err := appManifestFile(clusterDir, app)
+			if err != nil {
+				return err
+			}
+			if err := yqEdit(ctx, file, automaticSyncOn); err != nil {
 				return err
 			}
 		}

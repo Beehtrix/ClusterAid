@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -153,18 +152,15 @@ func inPlaceReport(run *databaseRestores, backupProblems map[string]error, took 
 		report.title = "Not every database is back"
 	}
 
-	for _, database := range backedUpDatabases() {
-		index := run.indexOf(database.instance)
-		switch {
-		case index < 0:
-			report.rows = append(report.rows, scopeRow{database.instance, "left as it was"})
-		case run.startedEmpty(run.plan.Databases[index]):
-			report.rows = append(report.rows, scopeRow{database.instance, startedEmptyText})
-		default:
-			// The database went on writing after its backups were read.
-			report.rows = append(report.rows, run.reportRow(run.plan.Databases[index], " or later"))
+	for _, restore := range run.plan.Databases {
+		if run.startedEmpty(restore) {
+			report.rows = append(report.rows, scopeRow{restore.Instance, startedEmptyText})
+			continue
 		}
+		// The database went on writing after its backups were read.
+		report.rows = append(report.rows, run.reportRow(restore, " or later"))
 	}
+	report.rows = append(report.rows, scopeRow{"Others", "left as they were"})
 
 	report.steps = run.restoreLeftSteps()
 	restored := run.restored()
@@ -250,35 +246,19 @@ func (d unrestoredDatabase) reportText(volumes bool) string {
 
 // restoreLeftSteps is how to bring back the databases that were left.
 func (r *databaseRestores) restoreLeftSteps() []ui.Step {
-	var steps []ui.Step
+	if len(r.left) == 0 {
+		return nil
+	}
 	var names, commands []string
-	for _, restore := range r.leftInPlace() {
+	for _, restore := range r.left {
 		names = append(names, restore.Instance)
 		commands = append(commands, databaseLogsCommand(restore.database))
 	}
-	if len(names) > 0 {
-		steps = append(steps, ui.Step{
-			Text:     "Find out what stopped " + strings.Join(names, " and ") + ", fix it, then restore again:",
-			Commands: append(commands, clusterCommand("cluster recover --"+constants.FlagNameKind+" "+string(recoverKindRestoreInPlace))),
-			Notes:    []string{"The backups are untouched."},
-		})
-	}
-	for _, restore := range r.left {
-		if restore.database.App == "" {
-			continue
-		}
-		steps = append(steps, ui.Step{
-			Text:     "Find out what stopped " + restore.Instance + ", and fix it:",
-			Commands: []string{databaseLogsCommand(restore.database)},
-			Notes: []string{
-				fmt.Sprintf("Then delete its failed Cluster %s and sync %s in ArgoCD: it restores again.",
-					restore.database.clusterName(), restore.database.App),
-				"Once it's back, remove global.postgresql.recover from " + path.Base(restore.database.ValuesFile) + ".",
-				"The backups are untouched.",
-			},
-		})
-	}
-	return steps
+	return []ui.Step{{
+		Text:     "Find out what stopped " + joinNames(names) + ", fix it, then restore again:",
+		Commands: append(commands, clusterCommand("cluster recover --"+constants.FlagNameKind+" "+string(recoverKindRestoreInPlace))),
+		Notes:    []string{"The backups are untouched."},
+	}}
 }
 
 // useClusterSteps is how to get back into a rebuilt cluster.
@@ -314,6 +294,8 @@ func checkDataSteps(restored recoveryPlan) []ui.Step {
 			steps = append(steps, ui.Step{Text: "Sign in to Keycloak and check that your users are there."})
 		case restore.Instance == constants.PostgresInstanceNetBird:
 			steps = append(steps, ui.Step{Text: "Sign in to NetBird and check that your devices are there."})
+		default:
+			steps = append(steps, ui.Step{Text: "Open " + restore.Instance + " and check that its data is there."})
 		}
 	}
 	return steps

@@ -802,6 +802,13 @@ func cloneAndCheckKubeAid(ctx context.Context, gitAuthMethod transport.AuthMetho
 		return
 	}
 
+	cloneKubeAid(ctx, gitAuthMethod)
+	checkKubeAidCheckout(ctx, deploys, buildsKubePrometheus)
+	kubeAidChecked, kubeAidCheckedAt = true, config.ParsedGeneralConfig.Forks.KubeaidFork.Version
+}
+
+// cloneKubeAid clones KubeAid at the version in the general config.
+func cloneKubeAid(ctx context.Context, gitAuthMethod transport.AuthMethod) {
 	// PinnedRef tells CloneRepo to skip the default-branch fetch dance on re-runs — clusteraid only
 	// ever HardResetRepoToRef against this fixed version, never walks default-branch history. One
 	// narrow fetch instead of pulling every ref + tag per re-run.
@@ -816,9 +823,6 @@ func cloneAndCheckKubeAid(ctx context.Context, gitAuthMethod transport.AuthMetho
 
 	// Hard reset to the KubeAid git ref (tag / branch) from the general config.
 	gitUtils.HardResetRepoToRef(ctx, kubeAidRepo, config.ParsedGeneralConfig.Forks.KubeaidFork.Version)
-
-	checkKubeAidCheckout(ctx, deploys, buildsKubePrometheus)
-	kubeAidChecked, kubeAidCheckedAt = true, config.ParsedGeneralConfig.Forks.KubeaidFork.Version
 }
 
 // checkKubeAidCheckout fails when the cloned KubeAid can't run the cluster the config asks for.

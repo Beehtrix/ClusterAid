@@ -5,10 +5,10 @@ Status, 2026-12-27: partly built, and tested only against stand-ins, never on a 
 | Part | State |
 |---|---|
 | Disaster recovery | Built for AWS, Azure and Hetzner cloud. Not for EKS, AKS, or Hetzner bare metal and hybrid. |
-| Restore in place | Built for Keycloak's and NetBird's Postgres. |
+| Restore in place | Built for every Postgres a rebuild can restore. |
 | Drill | Built for Hetzner cloud. |
 | Control plane lost | Not built: it waits for the etcd snapshot backups (TODO below). |
-| Postgres, point in time | A rebuild restores every app's Postgres whose chart takes kubeaid-addons' restore settings. Restore in place and drills know only Keycloak's and NetBird's. |
+| Postgres, point in time | A rebuild and a restore in place restore every app's Postgres whose chart takes kubeaid-addons' restore settings. Drills know only Keycloak's and NetBird's. |
 | Other data | See "What a rebuild doesn't restore yet" below. |
 | MariaDB, point in time | A peer is working on it for KubeAid (TODO below). |
 | Network and storage | A rebuild and a drill wait until the nodes, the CNI and the cluster's DNS are ready, every app that creates a storage class or a CSI driver works, and the storage class each database asks for exists. |
@@ -23,7 +23,7 @@ It reads objects, not values keys, because a chart can have its database's setti
 - A Postgres is a CNPG `Cluster`. Its backups are where its `ObjectStore`, or its own `barmanObjectStore`, says: the path, then `serverName`, or the Cluster's name without one.
 - It renders the chart again with the settings a restore would commit. If the `Cluster` then recovers from its backups, recover can restore it. If not, it's only listed, with the place of its backups.
 - The keys in `secrets.yaml` are tried on each app's bucket. If they can't read it, recover asks for a read-only key. Without one, the database is listed, and the rest goes on. The restored database uses its app's own key, which comes back with the sealed-secrets keys.
-- Two databases with the same name are only listed, because the plan and the report go by the name.
+- Two databases with the same name are only listed, because the plan and the report go by the name. So are two in one values file, because one's restore settings would change the other too.
 
 ## What a rebuild doesn't restore yet
 

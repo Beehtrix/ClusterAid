@@ -224,17 +224,28 @@ func TestSharedNamesAreOnlyListed(t *testing.T) {
 	useRecoveryConfig(t, constants.OldestDatabaseRecoveryKubeAidVersion)
 	database := func(instance, namespace string) foundDatabase {
 		return foundDatabase{backedUpDatabase: backedUpDatabase{
-			instance: instance, namespace: namespace, appDatabase: appDatabase{App: namespace, Bucket: "b", Folder: namespace},
+			instance: instance, namespace: namespace, appDatabase: appDatabase{App: namespace, ValuesFile: "values-" + namespace + ".yaml", Bucket: "b", Folder: namespace},
 		}}
 	}
 	data := foundData{databases: []foundDatabase{
 		database("chat", "chat"), database("chat", "chat-staging"), database("crm", "crm"), database("keycloak", "other-login"),
 	}}
-	data.listSharedNames()
+	data.listShared()
 	assert.Equal(t, []foundDatabase{database("crm", "crm")}, data.databases)
 	require.Len(t, data.unrestored, 3)
 	assert.Equal(t, "chat in chat-staging", data.unrestored[1].name)
 	assert.Equal(t, "keycloak in other-login", data.unrestored[2].name)
+}
+
+// One's restore settings would change the other too.
+func TestDatabasesInOneValuesFileAreOnlyListed(t *testing.T) {
+	useRecoveryConfig(t, constants.OldestDatabaseRecoveryKubeAidVersion)
+	second := foundDatabase{backedUpDatabase: testCRM}
+	second.instance = "crm-reports"
+	data := foundData{databases: []foundDatabase{{backedUpDatabase: testCRM}, second}}
+	data.listShared()
+	assert.Empty(t, data.databases)
+	assert.Len(t, data.unrestored, 2)
 }
 
 func TestBrokenAppsFolder(t *testing.T) {
@@ -362,11 +373,12 @@ func TestAppDatabaseInTheCommits(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, testCRM, read.Databases[0].database)
 
-	// A restore in place doesn't know this database, so a plan for one isn't left behind.
+	// What was left stays in the plan, for a restore in place to carry on with.
 	run := &databaseRestores{plan: plan}
 	run.leave(context.Background(), 0, "", errors.New("access denied"))
 	require.NoError(t, run.finish()(context.Background(), clusterDir, "k8s/demo-cluster", workTree))
-	assert.NoFileExists(t, filepath.Join(clusterDir, recoveryPlanFile))
+	left := readYAML(t, filepath.Join(clusterDir, recoveryPlanFile))
+	assert.Equal(t, string(recoverKindRestoreInPlace), left["kind"])
 	assert.Contains(t, postgresql(), "recover", "the failed copy keeps its settings")
 }
 
@@ -379,8 +391,7 @@ func TestReportOfAnAppDatabaseThatFailed(t *testing.T) {
 
 	assert.Contains(t, got, "✗ not restored: after 12m 4s")
 	assert.Contains(t, got, "Find out what stopped crm")
-	assert.Contains(t, got, "values-crm.yaml")
-	assert.NotContains(t, got, "restore-in-place", "it can't restore this one")
+	assert.Contains(t, got, "--kind restore-in-place")
 }
 
 func TestRebuildWaitsForAppDatabases(t *testing.T) {

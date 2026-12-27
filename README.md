@@ -231,7 +231,7 @@ clusteraid [command] [flags]
 ## Cloud providers
 
 Recover in this table is rebuilding the cluster. Restoring databases of a running cluster doesn't depend on the
-provider: it needs `cloud.disasterRecovery.databaseBackups` in `general.yaml`, and isn't there for Local.
+provider: it finds each app's Postgres and its backups in kubeaid-config. It isn't there for Local.
 
 | Provider | Bootstrap | Upgrade | Recover | Delete |
 |---|---|---|---|---|

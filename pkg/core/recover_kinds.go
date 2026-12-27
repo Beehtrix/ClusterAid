@@ -169,9 +169,5 @@ func restoreInPlaceRefusal() string {
 	if globals.CloudProviderName == constants.CloudProviderLocal {
 		return "Restore in place doesn't support local clusters. Nothing was changed."
 	}
-	if len(backedUpDatabases()) == 0 {
-		return "This cluster has no database to restore in place: general.yaml sets no " +
-			"cloud.disasterRecovery.databaseBackups, or ClusterAid set up no Keycloak or NetBird here. Nothing was changed."
-	}
 	return ""
 }
