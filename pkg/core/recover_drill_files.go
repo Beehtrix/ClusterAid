@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -144,6 +145,12 @@ func drillDatabases(ctx context.Context, plan drillPlan, live *config.GeneralCon
 		values, err := drillPostgresValues(restore, settings)
 		if err != nil {
 			return nil, err
+		}
+		if plan.apps != nil {
+			// The apps log in with it, so the restored database needs the same one.
+			if login, found := plan.apps.databaseLogins[restore.Instance]; found {
+				table(values, "global", "postgresql")["existingSecret"] = login.name
+			}
 		}
 		bucket := drillBucketIn(live, restore.database)
 		databases = append(databases, drillDatabase{
@@ -311,6 +318,9 @@ func (r *drillRun) render(ctx context.Context, clusterDir string) error {
 	if config.ParsedGeneralConfig.Cluster.ArgoCD.DeployKeys.Kubeaid != nil {
 		secretNames = append([]string{constants.KubeaidDeployKeySecretTemplateName}, secretNames...)
 	}
+	if r.plan.apps != nil {
+		secretNames = append(slices.Clone(secretNames), constants.CertManagerCloudflareAPITokenSecretTemplateName)
+	}
 	for _, name := range secretNames {
 		plaintext := templates.ParseAndExecuteTemplate(ctx, &KubeaidConfigFileTemplates, path.Join("templates", name), values)
 		if err := sealDrillSecret(ctx, path.Join(clusterDir, strings.TrimSuffix(name, ".tmpl")), plaintext); err != nil {
@@ -323,7 +333,10 @@ func (r *drillRun) render(ctx context.Context, clusterDir string) error {
 			return err
 		}
 	}
-	return nil
+	if r.plan.apps == nil {
+		return nil
+	}
+	return r.renderApps(ctx, clusterDir)
 }
 
 // renderDatabase writes an app that has kubeaid-addons' Cluster, and beside it the ObjectStore and the
@@ -332,39 +345,21 @@ func (r *drillRun) renderDatabase(ctx context.Context, clusterDir string, databa
 	instance := database.restore.Instance
 	valuesFile := database.valuesFile()
 	folder := path.Join(drillDatabasesFolder, instance)
-	drillFolder := path.Join("k8s", r.plan.Name)
-	forks := config.ParsedGeneralConfig.Forks
 	syncFirst := map[string]any{"argocd.argoproj.io/sync-wave": "-1"}
 
 	if err := writeYAML(path.Join(clusterDir, valuesFile), database.values); err != nil {
 		return err
 	}
-	if err := writeYAML(path.Join(clusterDir, "argocd-apps/templates", database.appName()+".yaml"), map[string]any{
-		"apiVersion": "argoproj.io/v1alpha1",
-		"kind":       "Application",
-		"metadata": map[string]any{
-			"name":      database.appName(),
-			"namespace": constants.NamespaceArgoCD,
-			"labels": map[string]any{
-				"kubeaid.io/version":    forks.KubeaidFork.Version,
-				"kubeaid.io/managed-by": "kubeaid",
-			},
-		},
-		"spec": map[string]any{
-			"project":     constants.ArgoCDProjectKubeAid,
-			"destination": map[string]any{"server": "https://kubernetes.default.svc", "namespace": database.restore.database.namespace},
-			"sources": []any{
-				map[string]any{
-					"repoURL": forks.KubeaidFork.URL, "path": "argocd-helm-charts/kubeaid-addons", "targetRevision": forks.KubeaidFork.Version,
-					"helm": map[string]any{"valueFiles": []any{"$values/" + path.Join(drillFolder, valuesFile)}},
-				},
-				map[string]any{"repoURL": forks.KubeaidConfigFork.URL, "targetRevision": r.plan.Branch, "ref": "values"},
-				map[string]any{"repoURL": forks.KubeaidConfigFork.URL, "targetRevision": r.plan.Branch, "path": path.Join(drillFolder, folder)},
-			},
-			"syncPolicy": map[string]any{"syncOptions": []any{"CreateNamespace=true"}},
-		},
-	}); err != nil {
+	sources := append(r.chartSources("kubeaid-addons", valuesFile), r.folderSource(folder))
+	if err := r.writeApp(clusterDir, database.appName(), database.restore.database.namespace, sources); err != nil {
 		return err
+	}
+	if r.plan.apps != nil {
+		if login, found := r.plan.apps.databaseLogins[instance]; found {
+			if err := sealSecret(ctx, path.Join(clusterDir, folder, "login.yaml"), login); err != nil {
+				return err
+			}
+		}
 	}
 
 	// The names kubeaid-addons' recovery refers to. Without a retentionPolicy, nothing expires a backup.

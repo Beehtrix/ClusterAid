@@ -331,6 +331,7 @@ func setUpDrill(t *testing.T) (messages *[]string, provider *fakeDrillCloud, ste
 	origName, origKeys, origLive, origStart := askDrillName, askDrillBucketKeys, askToUseLiveKeys, askToStartDrill
 	origCheck, origRestorePoint := checkDrillBucketKeys, askDatabaseRestore
 	origAll, origKeyCheck := askAllToLatest, checkArgoCDKeyReadOnlyFn
+	origApps, origReadApps, origStartApps := askToStartApps, readDrillAppsFn, startDrillAppsFn
 	t.Cleanup(func() {
 		drillCloudFn, createDevEnvFn, provisionAndSetupMainClusterFn = origCloud, origEnv, origProvision
 		restoreDrillDatabasesFn, prepareDrillFilesFn, gitAuthMethodFn = origRestore, origPrepare, origAuth
@@ -338,6 +339,7 @@ func setUpDrill(t *testing.T) (messages *[]string, provider *fakeDrillCloud, ste
 		askDrillName, askDrillBucketKeys, askToUseLiveKeys, askToStartDrill = origName, origKeys, origLive, origStart
 		checkDrillBucketKeys, askDatabaseRestore = origCheck, origRestorePoint
 		askAllToLatest, checkArgoCDKeyReadOnlyFn = origAll, origKeyCheck
+		askToStartApps, readDrillAppsFn, startDrillAppsFn = origApps, origReadApps, origStartApps
 	})
 	step := func(name string) { *steps = append(*steps, name) }
 
@@ -359,6 +361,7 @@ func setUpDrill(t *testing.T) (messages *[]string, provider *fakeDrillCloud, ste
 	askToUseLiveKeys = func(string) error { t.Fatal("asked for the live keys"); return nil }
 	checkDrillBucketKeys = func(context.Context, drillPlan) error { return nil }
 	askToStartDrill = func(string) (bool, error) { return true, nil }
+	askToStartApps = func() (bool, error) { return false, nil }
 	gitAuthMethodFn = func(context.Context) (transport.AuthMethod, error) { return nil, nil }
 	prepareDrillFilesFn = func(run *drillRun, _ context.Context, _ transport.AuthMethod) error {
 		run.home.record.Branch = run.plan.Branch

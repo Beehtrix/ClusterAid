@@ -61,6 +61,9 @@ func checkDrillFiles(clusterDir string, plan drillPlan, live *config.GeneralConf
 func drillFileProblems(
 	name string, content []byte, plan drillPlan, live *config.GeneralConfig, hostnames, buckets []string,
 ) []string {
+	if plan.apps != nil && isAppFile(name) {
+		return drillAppFileProblems(name, content, plan.apps)
+	}
 	var problems []string
 	text := string(content)
 	for _, hostname := range hostnames {
@@ -128,7 +131,7 @@ func drillAppProblems(app map[string]any, plan drillPlan, live *config.GeneralCo
 				problems = append(problems, "reads "+sourcePath+", not the drill's folder")
 			}
 		case live.Forks.KubeaidFork.URL:
-			if path.Dir(sourcePath) != "argocd-helm-charts" || !slices.Contains(drillCharts, path.Base(sourcePath)) {
+			if path.Dir(sourcePath) != "argocd-helm-charts" || !plan.mayInstall(path.Base(sourcePath)) {
 				problems = append(problems, "installs "+sourcePath)
 			}
 			valueFiles, _ := table(source, "helm")["valueFiles"].([]any)
@@ -176,7 +179,9 @@ func drillValuesProblems(name string, values map[string]any, plan drillPlan) []s
 	case "values-argocd.yaml", "values-cluster-api-operator.yaml":
 
 	case "values-cert-manager.yaml":
-		refuse(values["issuer"] != nil, "orders certificates")
+		solvers := tables(table(values, "issuer")["solvers"])
+		refuse(values["issuer"] != nil && (plan.apps == nil || len(solvers) != 1 || !isOnly(solvers[0]["dnsZones"], plan.apps.zone)),
+			"orders certificates")
 
 	case "values-sealed-secrets.yaml":
 		refuse(values["backup"] != nil, "backs up the sealed-secrets keys")
@@ -197,6 +202,16 @@ func drillValuesProblems(name string, values map[string]any, plan drillPlan) []s
 		refuse(table(controlPlane, "hcloud")["floatingIPs"] != nil, "takes floating IPs")
 		refuse(table(controlPlane, "hcloud", "loadBalancer")["enabled"] != true, "has no load balancer of its own")
 
+	case "values-traefik.yaml":
+		service := table(values, "traefik", "service", "spec")
+		refuse(plan.apps == nil, "opens the apps")
+		refuse(service["type"] != "NodePort" || service["externalTrafficPolicy"] != "Local", "makes a load balancer")
+
+	case "values-external-dns.yaml":
+		dns := table(values, "external-dns")
+		refuse(plan.apps == nil || !isOnly(dns["domainFilters"], plan.apps.zone), "writes DNS outside the copy's zone")
+		refuse(dns["txtOwnerId"] != plan.Name, "has no owner ID of its own")
+
 	default:
 		instance := strings.TrimSuffix(strings.TrimPrefix(name, "values-drill-"), ".yaml")
 		postgres := table(values, "global", "postgresql")
@@ -208,6 +223,49 @@ func drillValuesProblems(name string, values map[string]any, plan drillPlan) []s
 		refuse(table(postgres, "logicalbackup")["enabled"] != false, "dumps the database")
 		refuse(table(postgres, "monitoring")["enablePodMonitor"] != false, "sets up monitoring")
 		refuse(table(postgres, "recover")["enabled"] != true, "doesn't restore the database")
+	}
+	return problems
+}
+
+func isOnly(list any, value string) bool {
+	items, _ := list.([]any)
+	return len(items) == 1 && items[0] == value
+}
+
+func (p drillPlan) mayInstall(chart string) bool {
+	return slices.Contains(drillCharts, chart) || (p.apps != nil && slices.Contains(drillInfraCharts, chart))
+}
+
+func isAppFile(name string) bool {
+	folder, _, _ := strings.Cut(name, "/")
+	return slices.Contains([]string{drillAppsFolder, drillNetworkFolder, drillDNSFolder}, folder)
+}
+
+// drillAppFileProblems checks a file of the apps once more as it's pushed.
+func drillAppFileProblems(name string, content []byte, apps *drillApps) []string {
+	objects, err := parseObjects(content)
+	if err != nil || len(objects) != 1 {
+		return []string{"isn't one manifest"}
+	}
+	object := &objects[0]
+	folder, _, _ := strings.Cut(name, "/")
+	expected := object.GetKind() == "SealedSecret" ||
+		(folder == drillNetworkFolder && object.GetKind() == "CiliumClusterwideNetworkPolicy") ||
+		(folder == drillAppsFolder && object.GetKind() != kindSecret && slices.Contains(startedKinds, object.GetKind()))
+	if !expected {
+		return []string{"has a " + object.GetKind()}
+	}
+	if folder == drillNetworkFolder {
+		// It names the hosts of the live buckets, which the databases read.
+		return nil
+	}
+	text, err := textWithoutImages(object)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	var problems []string
+	for _, left := range apps.marks.leftIn(text) {
+		problems = append(problems, "has "+left)
 	}
 	return problems
 }

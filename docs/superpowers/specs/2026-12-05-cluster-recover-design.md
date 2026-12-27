@@ -6,7 +6,7 @@ Status, 2026-12-27: partly built, and tested only against stand-ins, never on a 
 |---|---|
 | Disaster recovery | Built for AWS, EKS, Azure and Hetzner (cloud, bare metal and hybrid). Bare metal, hybrid and EKS haven't run against real servers yet. Not for AKS: ClusterAid can't set up its backups yet. |
 | Restore in place | Built for every Postgres a rebuild can restore. |
-| Drill | Built for Hetzner cloud, for every Postgres a rebuild can restore. Refused on AWS and Azure until KubeAid changes (TODO below). |
+| Drill | Built for Hetzner cloud, for every Postgres a rebuild can restore. It can start the apps too, under a DNS zone of their own; that hasn't been tried on a real cluster yet. Refused on AWS and Azure until KubeAid changes (TODO below). |
 | Control plane lost | Not built: it waits for the etcd snapshot backups (TODO below). |
 | Postgres, point in time | A rebuild, a restore in place and a drill restore every app's Postgres whose chart takes kubeaid-addons' restore settings. |
 | Other data | See "What a rebuild doesn't restore yet" below. |
@@ -40,7 +40,10 @@ It reads objects, not values keys, because a chart can have its database's setti
 ## Domains and DNS
 
 - **Rebuild:** the zone and the names stay the same, because the old cluster is gone. The DNS tokens of cert-manager and external-dns are SealedSecrets in kubeaid-config, so they come back with the keys (2026-12-27).
-- **A copy of a running cluster that runs apps** (not built, a drill runs only databases): it gets a zone of its own, with a token for that zone. The live token never goes into the copy. external-dns gets its own owner ID and only the copy's zone, because KubeAid runs it with `policy: sync`, which deletes the records it owns and doesn't see (2026-12-27).
+- **A copy of a running cluster that runs apps** (built: a drill asks, and "Databases only" is the default): it gets a zone of its own, with a token for that zone. The live token never goes into the copy. external-dns gets its own owner ID and only the copy's zone, because KubeAid runs it with `policy: sync`, which deletes the records it owns and doesn't see (2026-12-27).
+- **How a drill starts the apps:** the CLI renders every live app, moves its names from the live zones to the copy's (`keycloak.example.com` becomes `keycloak.copy.example.net`), and writes the result as plain manifests into the drill's folder, so what it checks is what runs. It decrypts the SealedSecrets in memory, brings only the ones an app names, and seals them again for the copy. If a live name, a live bucket, or a live DNS, backup or Hetzner token is still there, the drill stops before it creates a server, and names it (2026-12-27).
+- **Who reaches the apps:** Traefik answers on the worker's own ports, with no load balancer, and a Cilium rule lets in only the operator's IPv4 address, which Cloudflare reports. A second rule keeps the apps' traffic inside the copy; a third lets the databases read their buckets. Images are pulled by the nodes, which the rules don't cover (2026-12-27).
+- **Left out:** an app that needs cluster-wide rights, its own kinds, the node's network, files or ports, or a database that isn't restored. The plan lists each with why. Chart hooks don't run (2026-12-27).
 
 ## Why
 

@@ -58,12 +58,14 @@ var (
 	createDevEnvFn                 = CreateDevEnv
 	provisionAndSetupMainClusterFn = provisionAndSetupMainCluster
 	restoreDrillDatabasesFn        = (*drillRun).restoreDatabases
+	startDrillAppsFn               = (*drillRun).startApps
 	prepareDrillFilesFn            = (*drillRun).prepareFiles
 	remoteBranchExistsFn           = gitUtils.RemoteBranchExists
 	deleteRemoteBranchFn           = gitUtils.DeleteRemoteBranch
 )
 
-// drillRun is one drill: a throwaway copy of a cluster, with only its databases restored.
+// drillRun is one drill: a throwaway copy of a cluster, with its databases restored and, when asked,
+// its apps.
 type drillRun struct {
 	plan  drillPlan
 	home  drillHome
@@ -73,6 +75,9 @@ type drillRun struct {
 	live *config.GeneralConfig
 
 	databases []drillDatabase
+
+	// apps is how starting each app went, when the operator asked for them.
+	apps []drillAppResult
 
 	// published is set once the drill's files are on its branch.
 	published bool
@@ -147,8 +152,15 @@ func runDrill(ctx context.Context, args drillArgs) {
 		return
 	}
 	fmt.Println(ui.RenderBox(drillResultTitle(results), drillResultColour(results), drillResultLines(plan, results)...))
+	ending := endingOf(results)
+	if plan.apps != nil {
+		if slices.ContainsFunc(run.apps, func(result drillAppResult) bool { return result.problem != "" }) {
+			ending = drillPartlyRestored
+		}
+		fmt.Println(ui.RenderBox("Apps", ui.Accent, drillAppLines(plan, run.apps)...))
+	}
 	fmt.Println("  To look into the drill: " + ui.Command("export KUBECONFIG="+constants.OutputPathMainClusterKubeconfig))
-	cleanupErr := cleanup.offerToDelete(ctx, endingOf(results))
+	cleanupErr := cleanup.offerToDelete(ctx, ending)
 
 	if failed := failedDatabases(results); len(failed) > 0 {
 		stop(ctx, "The drill couldn't restore "+strings.Join(failed, " and ")+" from "+live.Cluster.Name+"'s backups. "+
@@ -284,6 +296,10 @@ func planDrill(ctx context.Context, provider drillCloud) (drillPlan, string) {
 		return refuse("Those keys can't read the database backups", err)
 	}
 
+	if plan.apps, err = pickApps(ctx, plan); err != nil {
+		return refuse("The apps can't be started in a copy", err)
+	}
+
 	progress.While(os.Stderr, "Picking the size of the drill's worker", func() {
 		plan.worker, err = drillWorker(ctx, provider, config.ParsedGeneralConfig.Cloud.Hetzner)
 	})
@@ -309,6 +325,9 @@ func (r *drillRun) build(ctx context.Context) ([]drillResult, error) {
 	bar := progress.New("Drill")
 	defer bar.Finish()
 	bar.SetTotalSteps(5)
+	if r.plan.apps != nil {
+		bar.SetTotalSteps(6)
+	}
 	ctx = progress.WithBar(ctx, bar)
 
 	if err := r.switchToDrill(); err != nil {
@@ -343,7 +362,15 @@ func (r *drillRun) build(ctx context.Context) ([]drillResult, error) {
 	r.provision(ctx, args, auth)
 
 	bar.Describe("Restoring the databases")
-	return restoreDrillDatabasesFn(r, ctx)
+	results, err := restoreDrillDatabasesFn(r, ctx)
+	if err != nil || r.plan.apps == nil {
+		return results, err
+	}
+	bar.Describe("Starting the apps")
+	if r.apps, err = startDrillAppsFn(r, ctx, results); err != nil {
+		return nil, fmt.Errorf("starting the apps: %w", err)
+	}
+	return results, nil
 }
 
 // provision never pivots: Cluster API stays in k3d, so deleting k3d first stops it from creating
@@ -368,6 +395,9 @@ func (r *drillRun) switchToDrill() error {
 	config.ParsedGeneralConfig = drill
 	config.ParsedSecretsConfig = &config.SecretsConfig{
 		Hetzner: &config.HetznerCredentials{APIToken: config.ParsedSecretsConfig.Hetzner.APIToken},
+	}
+	if r.plan.apps != nil {
+		config.ParsedSecretsConfig.ACME = &config.ACMECredentials{CloudflareAPIToken: r.plan.apps.token}
 	}
 	constants.UseOutputsHome(r.home.dir)
 	constants.UseTemporaryDirectory(r.home.workspace())

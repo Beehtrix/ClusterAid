@@ -48,6 +48,9 @@ type drillPlan struct {
 	keys      map[backupsBucket]config.S3Credentials
 	liveKeys  bool
 	typedKeys []string
+
+	// apps is what the copy runs besides its databases, or nil for databases only.
+	apps *drillApps
 }
 
 func (p drillPlan) k3dName() string { return constants.ManagementClusterNamePrefix + p.Name }
@@ -228,11 +231,18 @@ func drillPlanLines(plan drillPlan) []string {
 	for _, bucket := range plan.typedKeys {
 		holds = append(holds, "your keys for "+bucket)
 	}
+	off := "apps, backups, DNS, certificates, alerts"
+	if plan.apps != nil {
+		off = "backups, alerts, the apps' outgoing traffic"
+		holds = append(holds, "the DNS token of the copy")
+		lines = append(lines, plan.apps.planLines()...)
+		disks += ", and the apps'"
+	}
 	return append(lines,
 		"",
 		drillField("Creates", "2 servers, 1 load balancer, "+disks),
 		drillField("Costs", "Hetzner bills them until you delete the drill"),
-		drillField("Off", "apps, backups, DNS, certificates, alerts"),
+		drillField("Off", off),
 		drillField("Holds", joinNames(holds)),
 		drillField("Open", "its API is on the internet, behind login,"),
 		drillField("", "and it holds a copy of the live data"),
@@ -330,4 +340,46 @@ func drillResultLines(plan drillPlan, results []drillResult) []string {
 	return append(lines,
 		"Postgres started from "+from+". The rows aren't",
 		"checked: look at them before you delete the drill.")
+}
+
+// planLines are the apps the copy starts, the ones it doesn't, and who can open them.
+func (a *drillApps) planLines() []string {
+	var names []string
+	for _, app := range a.apps {
+		names = append(names, app.name)
+	}
+	lines := []string{"", drillField("Apps", joinNames(names))}
+	if len(a.leftOut) > 0 {
+		lines = append(lines, drillField("Left out", strings.Join(leftOutNames(a.leftOut), ", ")))
+	}
+	return append(lines,
+		drillField("Zone", a.zone+", with a real certificate per name"),
+		drillField("Opens for", a.operatorIP+" only, your address now"),
+	)
+}
+
+// drillAppLines is where each app of the copy answers, and what differs from the live one.
+func drillAppLines(plan drillPlan, results []drillAppResult) []string {
+	var lines []string
+	for _, result := range results {
+		name := strings.ToUpper(result.app.name)
+		if result.problem != "" {
+			lines = append(lines, drillField(name, "doesn't work: "+result.problem))
+			continue
+		}
+		where := "runs, with no name to open it by"
+		if len(result.app.hostnames) > 0 {
+			where = "https://" + strings.Join(result.app.hostnames, ", https://")
+		}
+		lines = append(lines, drillField(name, where))
+	}
+	if len(plan.apps.leftOut) > 0 {
+		lines = append(lines, drillField("Left out", strings.Join(leftOutNames(plan.apps.leftOut), ", ")))
+	}
+	return append(lines, "",
+		"Names stored inside a database don't change, like Keycloak's",
+		"redirect URLs, so a login can still go to a live name.",
+		"The apps' own disks started empty, and their outgoing",
+		"traffic is blocked. Deleting the drill leaves its records in",
+		plan.apps.zone+". Remove them on Cloudflare.")
 }
