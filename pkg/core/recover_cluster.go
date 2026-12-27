@@ -112,6 +112,13 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 		return
 	}
 
+	lock, refusal := takeRecoveryLock(ctx, recoverKindDisasterRecovery, !args.Yes && stdinIsTerminal())
+	defer lock.leave(ctx)
+	if refusal != "" {
+		stopWithoutReport(ctx, refusal)
+		return
+	}
+
 	unfinished, refusal := unfinishedRebuild(ctx, !args.Yes && stdinIsTerminal())
 	if refusal != "" {
 		stop(ctx, refusal)
@@ -169,6 +176,7 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 			stop(ctx, "Couldn't commit the recovery settings to kubeaid-config: "+err.Error()+". This run changed no server or database.")
 			return
 		}
+		lock.startsChanging()
 		if err := raiseLocalRevisions(ctx, plan); err != nil {
 			stop(ctx, "Committed the recovery settings, but couldn't raise the revisions in "+
 				globals.GeneralConfigFilePath()+": "+err.Error())
@@ -177,6 +185,7 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 		bootstrapArgs.AfterAppsUp = func(ctx context.Context) {
 			err := commitToKubeAidConfigFn(ctx, args.SkipPRWorkflow, "back to normal after the recovery", run.finish())
 			assert.AssertErrNil(ctx, err, "Failed committing kubeaid-config back to normal")
+			lock.release(ctx)
 		}
 		bootstrapArgs.AfterAppSync = func(ctx context.Context, clusterClient client.Client) {
 			if instance, err := run.waitForAppDatabases(ctx, clusterClient); err != nil {
@@ -204,7 +213,9 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 	}
 
 	// Bootstrap the new cluster, putting the keys in before the sealed-secrets controller starts.
+	lock.startsChanging()
 	bootstrapClusterFn(ctx, bootstrapArgs)
+	lock.release(ctx)
 	if len(run.left) > 0 {
 		bootstrapArgs.ShowResult(ctx, "")
 		run.endWithout(ctx)

@@ -66,6 +66,13 @@ func restoreInPlace(ctx context.Context, args RecoverClusterArgs) {
 	}
 	defer disconnect()
 
+	lock, refusal := takeRecoveryLock(ctx, recoverKindRestoreInPlace, !args.Yes && stdinIsTerminal())
+	defer lock.leave(ctx)
+	if refusal != "" {
+		stopWithoutReport(ctx, refusal)
+		return
+	}
+
 	var unfinished *recoveryPlan
 	progress.While(os.Stderr, lookingForUnfinished, func() { unfinished, err = readUnfinishedPlanFn(ctx, recoverKindRestoreInPlace) })
 	if err != nil {
@@ -98,6 +105,7 @@ func restoreInPlace(ctx context.Context, args RecoverClusterArgs) {
 		stop(ctx, "Couldn't commit the recovery settings to kubeaid-config: "+err.Error()+". This run changed no database.")
 		return
 	}
+	lock.startsChanging()
 	if err := raiseLocalRevisions(ctx, plan); err != nil {
 		stop(ctx, "Committed the recovery settings, but couldn't raise the revisions in "+globals.GeneralConfigFilePath()+
 			": "+err.Error()+". This run changed no database. Fix the file, then run recover again: it carries on from here. "+
@@ -127,6 +135,7 @@ func restoreInPlace(ctx context.Context, args RecoverClusterArgs) {
 			err.Error()+". Run recover again: it carries on from here.")
 		return
 	}
+	lock.release(ctx)
 	if err := turnAutomaticSyncBackOn(ctx, plan); err != nil {
 		stop(ctx, "The databases are restored and kubeaid-config is back to normal, but the apps' automatic sync isn't "+
 			"back on in ArgoCD: "+err.Error()+". Sync the root app in ArgoCD to turn it on.")

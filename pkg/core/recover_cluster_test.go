@@ -26,6 +26,7 @@ import (
 func setUpRecoverTest(t *testing.T, provider string) (*[]string, *[]BootstrapClusterArgs) {
 	t.Helper()
 	messages := setUpPivotTest(t)
+	useLockBucket(t)
 
 	origProvider, origSecrets, origTemp := globals.CloudProviderName, config.ParsedSecretsConfig, constants.TempDirectory
 	origRead, origBootstrap, origInterrupt := readSealedSecretsKeyBackupsFn, bootstrapClusterFn, onInterruptFn

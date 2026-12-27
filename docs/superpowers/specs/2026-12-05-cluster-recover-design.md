@@ -13,7 +13,7 @@ Status, 2026-12-27: partly built, and tested only against stand-ins, never on a 
 | MariaDB, point in time | A peer is working on it for KubeAid (TODO below). |
 | Network and storage | A rebuild and a drill wait until the nodes, the CNI and the cluster's DNS are ready, every app that creates a storage class or a CSI driver works, and the storage class each database asks for exists. |
 | Volumes | On AWS and Azure, the disks in the newest finished Velero backup are restored before the apps start, without Postgres's. Choosing a backup or namespaces isn't built, and neither is restoring disks that Velero copied file by file from their pods. |
-| Recovery lock | Not built. |
+| Recovery lock | Built for a rebuild and a restore in place. A drill takes none: it changes nothing of the live cluster. |
 
 ## How a rebuild finds the databases
 
@@ -707,7 +707,7 @@ Task numbers match the session task list.
 - The list of things the drill turns off, including, on Hetzner, the bare-metal host entries and Robot credentials in values-capi-cluster (the copy must never claim or reprovision live servers), the failover IP controller (it would move the live failover IP), and routes on a shared hcloud network (the copy gets its own network).
 - In "control plane lost", the check and power-off cover the old control-plane nodes other than the one the restore runs on; the workers keep running.
 - A drill on a store that can't make read-only keys runs only after the operator types the cluster name, with every backup turned off and a check that none runs in the copy.
-- A run writes a lock (`recovery.lock`: who and when) to the backups bucket before commit 1 and removes it after commit 2. A second run that finds it stops and shows it, unless the operator types the cluster name to take over. Drills don't take the lock.
+- A run writes a lock (`recovery.lock`: who and when) to the backups bucket before commit 1 and removes it after commit 2. A second run that finds it stops and shows it, unless the operator types the cluster name to take over. Drills don't take the lock. The run takes it before it reads the unfinished plan, so nothing it read can change under it. A run that stops before commit 1 is merged removes it again; one that stops later leaves it, and a rerun on the same machine carries on without asking. With `--yes`, another run's lock stops the run. The lock is in the bucket of ClusterAid's own databases, or else Velero's. Without such a bucket, or with keys that can't write to it, the run says so and goes on. "Who" is the OS user and the machine.
 - From the 2026-12-07 review: the per-volume marks (section 4), "latest" without a target time (section 5), exact values in the plan file (section 6), "as far as the WAL goes" (9b), "backups not yet proven" and the restored backup's expiry in the report (section 10), and the drill's limited API access and tags.
 
 ## Left to the builder

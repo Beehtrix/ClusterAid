@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/charmbracelet/huh"
 
 	awsServices "github.com/Obmondo/clusteraid/pkg/cloud/aws/services"
@@ -32,7 +33,7 @@ var typedBucketKeys = map[backupsBucket]config.S3Credentials{}
 func (d backedUpDatabase) bucket() backupsBucket { return backupsBucket{d.Endpoint, d.Bucket} }
 
 // databaseBucketClient reaches the bucket with the database's backups.
-func databaseBucketClient(database backedUpDatabase) awsServices.S3API {
+func databaseBucketClient(database backedUpDatabase) *s3.Client {
 	location := awsServices.S3Location{Endpoint: database.Endpoint, Region: constants.DefaultS3Region}
 	if databaseBackupsEnabled() {
 		backups := config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups
