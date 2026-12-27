@@ -21,6 +21,9 @@ import (
 	"github.com/Obmondo/clusteraid/pkg/utils/progress"
 )
 
+// initialVeleroBackupPrefix starts the name of the Velero backup among them.
+const initialVeleroBackupPrefix = "init-"
+
 // initialBackup is one backup bootstrap takes once the apps are up, so a recovery has
 // something to restore before the first nightly run.
 type initialBackup struct {
@@ -41,7 +44,7 @@ func initialBackups() []initialBackup {
 			description: "Velero backup",
 			take: func(ctx context.Context, clusterClient client.Client) error {
 				// A recovered cluster's Velero lists the old cluster's backups, its "init" one too.
-				return kubernetes.CreateBackup(ctx, fmt.Sprintf("init-%d", time.Now().Unix()), clusterClient)
+				return kubernetes.CreateBackup(ctx, fmt.Sprintf("%s%d", initialVeleroBackupPrefix, time.Now().Unix()), clusterClient)
 			},
 		})
 	}

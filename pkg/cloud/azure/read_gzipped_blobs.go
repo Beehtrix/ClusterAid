@@ -20,7 +20,11 @@ type blobDownloader interface {
 }
 
 var listBlobNamesFn = func(ctx context.Context, blobClient *azblob.Client, containerName string) ([]string, error) {
-	pager := blobClient.NewListBlobsFlatPager(containerName, &container.ListBlobsFlatOptions{})
+	return listBlobNames(ctx, blobClient, containerName, "")
+}
+
+func listBlobNames(ctx context.Context, blobClient *azblob.Client, containerName, prefix string) ([]string, error) {
+	pager := blobClient.NewListBlobsFlatPager(containerName, &container.ListBlobsFlatOptions{Prefix: &prefix})
 
 	var names []string
 	for pager.More() {

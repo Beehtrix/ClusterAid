@@ -88,6 +88,7 @@ func useLockBucket(t *testing.T) *lockBucket {
 	})
 	bucket := &lockBucket{}
 	recoveryLockSettle, globals.ConfigsDirectory = 0, t.TempDir()
+	require.NoError(t, os.WriteFile(globals.GeneralConfigFilePath(), []byte("cloud: {}\n"), 0o600))
 	openBackupsBucketFn = func(context.Context) (objectstore.Bucket, string, error) { return bucket, "demo-backups", nil }
 	askTakeOverRecoverFn = func(recoveryLockRecord, string) error { t.Fatal("asked to take over"); return nil }
 	return bucket

@@ -69,7 +69,13 @@ type recoveryPlan struct {
 	Kind      string            `yaml:"kind"`
 	Created   time.Time         `yaml:"created"`
 	Databases []databaseRestore `yaml:"databases"`
+
+	// Volumes is unset when there was no Velero backup to pick.
+	Volumes *volumeRestore `yaml:"volumes,omitempty"`
 }
+
+// hasSettings reports whether the plan is saved in kubeaid-config, for a rerun to follow.
+func (p recoveryPlan) hasSettings() bool { return len(p.Databases) > 0 || p.Volumes != nil }
 
 func (p recoveryPlan) render() ([]byte, error) {
 	return yaml.Marshal(p)

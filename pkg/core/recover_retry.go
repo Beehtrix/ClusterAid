@@ -364,7 +364,7 @@ func (r *databaseRestores) finish() clusterFolderChange {
 			return err
 		}
 		plan := r.plan
-		plan.Kind, plan.Databases = string(recoverKindRestoreInPlace), r.left
+		plan.Kind, plan.Databases, plan.Volumes = string(recoverKindRestoreInPlace), r.left, nil
 		return writePlan(clusterDir, plan)
 	}
 }

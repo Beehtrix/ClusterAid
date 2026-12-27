@@ -117,10 +117,10 @@ func TestRebuildReport(t *testing.T) {
 		assert.Contains(t, rendered(t, rebuildReport(scope, run, time.Hour, "")), "no backup, so they started empty",
 			"Velero had none")
 
-		scope.disks = kubernetes.RestoredDisks{Taken: time.Now(), Incomplete: true, FileBackups: 2}
+		scope.disks = kubernetes.RestoredDisks{Taken: time.Now(), Incomplete: true, FilesMissing: []string{"grafana/data", "shop/files"}}
 		got := rendered(t, rebuildReport(scope, run, time.Hour, ""))
 		assert.Contains(t, got, "some are missing")
-		assert.Contains(t, got, "2 disks copied file by file")
+		assert.Contains(t, got, "grafana/data, shop/files")
 		assert.NotContains(t, got, "✓ from the Velero")
 	})
 }

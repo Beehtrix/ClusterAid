@@ -58,9 +58,15 @@ type recoveryScope struct {
 	// settingsMerged is set when an earlier run merged the recovery settings.
 	settingsMerged bool
 
-	// volumes is set when the newest Velero backup is restored, and disks is what came back from it.
+	// volumes is set when a Velero backup is restored, and disks is what came back from it.
 	volumes bool
 	disks   kubernetes.RestoredDisks
+
+	// velero is how the new cluster's Velero is set up, backups are the ones it can restore, the newest
+	// first, and expiring counts the ones left out because they expire.
+	velero   veleroSettings
+	backups  []kubernetes.VeleroBackup
+	expiring int
 }
 
 const engineMariaDB = "MariaDB"
@@ -102,6 +108,7 @@ type clusterFolder struct {
 	bareMetal     bareMetalLayout
 	data          foundData
 	sealedSecrets []sealedSecretsV1Aplha1.SealedSecret
+	velero        veleroSettings
 }
 
 // readClusterFolderFn reads the cluster's folder in kubeaid-config. Tests replace it.
@@ -123,6 +130,9 @@ var readClusterFolderFn = func(ctx context.Context) (clusterFolder, error) {
 		return clusterFolder{}, fmt.Errorf("reading the SealedSecrets: %w", err)
 	}
 	folder := clusterFolder{servers: newServers(utils.GetClusterDir()), data: data, sealedSecrets: sealedSecrets}
+	if folder.velero, err = readVeleroSettings(utils.GetClusterDir()); err != nil {
+		return clusterFolder{}, err
+	}
 	if config.UsingHetznerBareMetal() {
 		folder.bareMetal, err = readBareMetalLayout(utils.GetClusterDir())
 	}
@@ -142,6 +152,7 @@ func newRecoveryScope(
 		oldServersOff: oldClusterChecked() && !config.UsingHetznerBareMetal(),
 		reinstalled:   reinstalledServers(),
 		volumes:       veleroEnabled() && config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackupsBucketName != "",
+		velero:        folder.velero,
 	}
 }
 
@@ -301,7 +312,10 @@ func (s recoveryScope) overviewLines(width int) []string {
 	}
 	disks := scopeRow{"Other disks", ui.Warning("✗ no backup: they start empty")}
 	if s.volumes {
-		disks.text = "from the newest Velero backup"
+		disks.text = "from a Velero backup"
+	}
+	if s.volumes && len(s.backups) > 0 {
+		disks.text += ", up to " + shortTime(s.backups[0].Taken) + " UTC"
 	}
 	return renderRows(append(rows, disks), "  ", width)
 }
@@ -325,10 +339,7 @@ func (s recoveryScope) lossRows(plan recoveryPlan, now time.Time) []scopeRow {
 		}
 		rows = append(rows, scopeRow{database.name, text})
 	}
-	if s.volumes {
-		return append(rows, scopeRow{"Other disks", "changes after the newest Velero backup"})
-	}
-	return append(rows, scopeRow{"Other disks", "everything"})
+	return append(append(rows, s.lossRow(plan, now)), s.fileCopyRows(plan)...)
 }
 
 // goneAfterRebuild is what a database misses in the rebuilt cluster.
@@ -363,7 +374,7 @@ func (s recoveryScope) steps(plan recoveryPlan, skipPRWorkflow bool) []string {
 		steps = append(steps, "The replaced servers are restarted into it too, but keep their disks: "+
 			serverNames(s.bareMetal.retired)+". Cancel or wipe them: another restart would bring the old cluster back")
 	}
-	commits := len(plan.Databases) > 0 || s.reinstalled != ""
+	commits := plan.hasSettings() || s.reinstalled != ""
 	if commits && !s.settingsMerged {
 		steps = append(steps, merge+"the recovery settings")
 	}
@@ -374,7 +385,7 @@ func (s recoveryScope) steps(plan recoveryPlan, skipPRWorkflow bool) []string {
 	steps = append(steps, created+", and their network and storage checked")
 	steps = append(steps, merge+"the cluster's address, if it changed")
 	if s.volumes {
-		steps = append(steps, "The disks are restored from the newest Velero backup")
+		steps = append(steps, s.diskStep(plan))
 	}
 	steps = append(steps, "You update DNS, if the ingress IP changed")
 	apps := "The apps start"

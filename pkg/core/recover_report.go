@@ -109,7 +109,7 @@ func rebuildReport(
 	for _, database := range scope.unrestored {
 		report.notRestored = append(report.notRestored, scopeRow{database.name, database.reportText(scope.volumes)})
 	}
-	report.addDisks(scope)
+	report.addDisks(scope, run.plan)
 
 	if len(run.left) > 0 {
 		report.steps = append(run.restoreLeftSteps(), ui.Step{
@@ -117,31 +117,13 @@ func rebuildReport(
 			Commands: []string{clusterCommand("cluster bootstrap")},
 		})
 		report.steps = append(report.steps, scope.secrets.sealAgainStep()...)
+		report.steps = append(report.steps, diskSteps(scope)...)
 		return report
 	}
 	report.steps = append(scope.secrets.sealAgainStep(), run.useClusterSteps(keycloakAdminPassword)...)
+	report.steps = append(report.steps, diskSteps(scope)...)
 	report.steps = append(report.steps, checkNewBackupsStep())
 	return report
-}
-
-// addDisks says what came back of the disks that aren't a restored database's.
-func (r *recoveryReport) addDisks(scope recoveryScope) {
-	disks := scope.disks
-	if !scope.volumes || disks.Taken.IsZero() {
-		r.notRestored = append(r.notRestored, scopeRow{"Other disks", "no backup, so they started empty"})
-		return
-	}
-
-	from := "from the Velero backup of " + shortTime(disks.Taken) + " UTC"
-	if disks.Incomplete {
-		r.notRestored = append(r.notRestored, scopeRow{"Other disks", "some are missing: the restore " + from + " had errors"})
-	} else {
-		r.rows = append(r.rows, scopeRow{"Other disks", "✓ " + from})
-	}
-	if disks.FileBackups > 0 {
-		r.notRestored = append(r.notRestored, scopeRow{"File backups", pluralize(disks.FileBackups, "disk") +
-			" copied file by file: recover can't restore those yet"})
-	}
 }
 
 // inPlaceReport is for databases restored on a running cluster. backupProblems says why a restored

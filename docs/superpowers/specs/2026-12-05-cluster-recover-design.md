@@ -12,7 +12,7 @@ Status, 2026-12-27: partly built, and tested only against stand-ins, never on a 
 | Other data | See "What a rebuild doesn't restore yet" below. |
 | MariaDB, point in time | A peer is working on it for KubeAid (TODO below). |
 | Network and storage | A rebuild and a drill wait until the nodes, the CNI and the cluster's DNS are ready, every app that creates a storage class or a CSI driver works, and the storage class each database asks for exists. |
-| Volumes | On AWS and Azure, the disks in the newest finished Velero backup are restored before the apps start, without Postgres's. Choosing a backup or namespaces isn't built, and neither is restoring disks that Velero copied file by file from their pods. |
+| Volumes | On AWS and Azure, the operator picks a finished Velero backup, the newest by default, and its disks are restored before the apps start, without Postgres's. The pick is in `recovery-plan.yaml`. Disks that Velero copied file by file from their pods are restored too, when `velero.deployNodeAgent` is on; if not, the plan and the report name them. Choosing namespaces isn't built. |
 | Recovery lock | Built for a rebuild and a restore in place. A drill takes none: it changes nothing of the live cluster. |
 
 ## How a rebuild finds the databases
@@ -285,6 +285,12 @@ The ⚠ list needs a running cluster, so it only shows for restore in place and 
 ```
 
 Each namespace opens to its volumes, each marked: restored; starts empty (KubeAid's Velero skips rabbitmq, redis, MongoDB replica-set and OpenSearch volumes); or can't be restored (its data never left the cluster). The report repeats the list.
+
+How the disks come back (2026-12-27):
+
+- The list is read from the bucket, since there's no cluster yet. Backups that ended with errors come last, marked. Backups that expire within a day are left out, because Velero deletes an expired backup as soon as it runs. With `accessMode: ReadOnly` on the storage location it deletes nothing, so then they're listed.
+- Velero copies files back only into a running pod from the backup. So the restore brings those pods, but Velero's resource modifiers first cut them down to Velero's own init container and the disks. They have no labels or owner, so nothing adopts them. Velero can't leave out the other pods of a namespace: one placeholder that never starts stands in for them. All these pods are deleted before the apps start.
+- `accessMode: ReadOnly` works for restoring file copies. Bucket keys that can't write don't: Velero writes each restore's log to the bucket, and a restore without it ends as partly failed.
 
 ### 5. Databases, one screen each
 
