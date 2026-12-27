@@ -71,6 +71,9 @@ func inPlaceChoices(
 	}
 	databases = append(databases, data.databases...)
 	notListed = data.unrestored
+	for _, dump := range data.dumps {
+		notListed = append(notListed, dump.planned(""))
+	}
 	if unfinished != nil {
 		databases = withUnfinished(databases, *unfinished)
 	}

@@ -161,6 +161,8 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 		}
 	}
 
+	bootstrapArgs.AppSteps = scope.dumpSteps
+
 	started := time.Now()
 	run := &databaseRestores{plan: plan, skipPRWorkflow: args.SkipPRWorkflow, yes: args.Yes}
 	if len(scope.bareMetal.all()) > 0 {
@@ -206,6 +208,9 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 	lock.startsChanging()
 	bootstrapClusterFn(ctx, bootstrapArgs)
 	lock.release(ctx)
+	if scope.dumpsLeft() {
+		slog.WarnContext(ctx, "Rebuilt the cluster, but not every database was loaded from its backup")
+	}
 	if len(run.left) > 0 {
 		bootstrapArgs.ShowResult(ctx, "")
 		run.endWithout(ctx)
@@ -278,6 +283,9 @@ func planRecovery(
 
 	if unfinished == nil {
 		inventories, err = folder.addAppInventories(ctx, inventories, !args.Yes)
+	}
+	if err == nil {
+		err = folder.addDumps(ctx, !args.Yes, unfinished.began())
 	}
 	if errors.Is(err, huh.ErrUserAborted) {
 		exitCancelledFn()
@@ -358,6 +366,9 @@ func askRecoveryPlan(ctx context.Context, scope *recoveryScope, inventories []da
 	}
 	plan, err := newRecoveryPlan(inventories, yes)
 	plan.Volumes = volumes
+	for _, dump := range scope.dumps {
+		plan.Dumps = append(plan.Dumps, dump.name)
+	}
 	return plan, err
 }
 

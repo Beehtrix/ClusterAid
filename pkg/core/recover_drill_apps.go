@@ -27,6 +27,7 @@ const (
 	kindIngressRoute = "IngressRoute"
 	kindCertificate  = "Certificate"
 	kindSecret       = "Secret"
+	kindSealedSecret = "SealedSecret"
 	kindCronJob      = "CronJob"
 )
 
@@ -43,7 +44,7 @@ var (
 	// have, backups, and network rules, which the copy has its own of.
 	droppedKinds = []string{
 		"ServiceMonitor", "PodMonitor", "Probe", "PrometheusRule", "VerticalPodAutoscaler", "NetworkPolicy",
-		"CiliumNetworkPolicy", "SealedSecret", "Namespace",
+		"CiliumNetworkPolicy", kindSealedSecret, "Namespace",
 	}
 
 	// neverStartedCharts act on the cloud account, DNS or the backups, or are the copy's own.

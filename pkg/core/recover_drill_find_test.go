@@ -233,3 +233,13 @@ func TestDrillKeysAreCheckedInEachBucket(t *testing.T) {
 	buckets["crm-id"].objects["apps/crm/revision-3/base/20261220T020000/backup.info"] = info
 	require.NoError(t, checkBackupsReadable(t.Context(), clientOf, plan))
 }
+
+func TestDrillListsDumpsAsNotTested(t *testing.T) {
+	setUpDrill(t)
+	readClusterFolderFn = func(context.Context) (clusterFolder, error) {
+		return clusterFolder{data: foundData{dumps: []dumpedDatabase{{name: "chat", engine: engineMongoDB}}}}, nil
+	}
+	_, data, err := readDrillBackups(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "chat (MongoDB: planned)", notListedNames(data.unrestored))
+}

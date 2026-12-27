@@ -94,7 +94,7 @@ func drillFileProblems(
 		return problems
 	case kind == "Application" && path.Dir(name) == "argocd-apps/templates":
 		return append(problems, drillAppProblems(object, plan, live)...)
-	case kind == "SealedSecret" && !strings.HasPrefix(name, "argocd-apps/"):
+	case kind == kindSealedSecret && !strings.HasPrefix(name, "argocd-apps/"):
 		return problems
 	case kind == kindObjectStore && strings.HasPrefix(name, drillDatabasesFolder+"/"):
 		return append(problems, objectStoreProblems(object, path.Base(path.Dir(name)), plan, live)...)
@@ -249,7 +249,7 @@ func drillAppFileProblems(name string, content []byte, apps *drillApps) []string
 	}
 	object := &objects[0]
 	folder, _, _ := strings.Cut(name, "/")
-	expected := object.GetKind() == "SealedSecret" ||
+	expected := object.GetKind() == kindSealedSecret ||
 		(folder == drillNetworkFolder && object.GetKind() == "CiliumClusterwideNetworkPolicy") ||
 		(folder == drillAppsFolder && object.GetKind() != kindSecret && slices.Contains(startedKinds, object.GetKind()))
 	if !expected {

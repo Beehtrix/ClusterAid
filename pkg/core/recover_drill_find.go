@@ -44,6 +44,9 @@ func readDrillBackups(ctx context.Context) (inventories []databaseInventory, dat
 	if inventories, err = folder.addAppInventories(ctx, inventories, true); err != nil {
 		return nil, foundData{}, err
 	}
+	for _, dump := range folder.data.dumps {
+		folder.data.unrestored = append(folder.data.unrestored, dump.planned(""))
+	}
 	checkBackupsForDrill(ctx, folder, folderErr, inventories)
 	return inventories, folder.data, nil
 }

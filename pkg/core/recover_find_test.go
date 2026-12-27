@@ -196,7 +196,7 @@ metadata: {name: opensearch-s3-snapshot-create}
 		{name: "shop-db", engine: "Postgres", backedUp: true, backups: "s3://shop-backups/shop-db"},
 		{name: "orders", engine: "MariaDB", backedUp: true},
 		{name: "events", engine: "MongoDB"},
-		{name: "plain", engine: "OpenSearch", backedUp: true},
+		{name: "plain", engine: "OpenSearch", backedUp: true, why: whyUnknownJob},
 	}, data.unrestored)
 	assert.Equal(t, []string{"plain"}, data.inBuckets)
 	assert.Equal(t, []string{"vendor"}, data.unread)

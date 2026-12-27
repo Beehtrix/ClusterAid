@@ -92,7 +92,7 @@ func rebuildReport(
 ) recoveryReport {
 	report := recoveryReport{
 		title:    clusterName() + " is back, in " + reportDuration(took),
-		complete: len(run.left) == 0 && len(scope.secrets.closed) == 0,
+		complete: len(run.left) == 0 && len(scope.secrets.closed) == 0 && !scope.dumpsLeft(),
 		rows:     []scopeRow{{"Servers", scope.serversText()}, scope.secrets.reportRow()},
 	}
 	if !report.complete {
@@ -106,13 +106,17 @@ func rebuildReport(
 		}
 		report.rows = append(report.rows, run.reportRow(restore, ""))
 	}
+	for i := range scope.dumps {
+		report.rows = append(report.rows, scope.dumps[i].reportRow())
+	}
 	for _, database := range scope.unrestored {
 		report.notRestored = append(report.notRestored, scopeRow{database.name, database.reportText(scope.volumes)})
 	}
 	report.addDisks(scope, run.plan)
 
 	if len(run.left) > 0 {
-		report.steps = append(run.restoreLeftSteps(), ui.Step{
+		report.steps = append(run.restoreLeftSteps(), scope.leftDumpSteps()...)
+		report.steps = append(report.steps, ui.Step{
 			Text:     "Finish the setup. Until then, the cluster's API can be reached from the internet:",
 			Commands: []string{clusterCommand("cluster bootstrap")},
 		})
@@ -120,7 +124,8 @@ func rebuildReport(
 		report.steps = append(report.steps, diskSteps(scope)...)
 		return report
 	}
-	report.steps = append(scope.secrets.sealAgainStep(), run.useClusterSteps(keycloakAdminPassword)...)
+	report.steps = append(scope.leftDumpSteps(), scope.secrets.sealAgainStep()...)
+	report.steps = append(report.steps, run.useClusterSteps(keycloakAdminPassword)...)
 	report.steps = append(report.steps, diskSteps(scope)...)
 	report.steps = append(report.steps, checkNewBackupsStep())
 	return report

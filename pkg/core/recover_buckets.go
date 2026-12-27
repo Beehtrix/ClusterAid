@@ -34,6 +34,10 @@ func (d backedUpDatabase) bucket() backupsBucket { return backupsBucket{d.Endpoi
 
 // databaseBucketClient reaches the bucket with the database's backups.
 func databaseBucketClient(database backedUpDatabase) *s3.Client {
+	return awsServices.NewS3Client(databaseBucketLocation(database))
+}
+
+func databaseBucketLocation(database backedUpDatabase) awsServices.S3Location {
 	location := awsServices.S3Location{Endpoint: database.Endpoint, Region: constants.DefaultS3Region}
 	if databaseBackupsEnabled() {
 		backups := config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups
@@ -47,35 +51,46 @@ func databaseBucketClient(database backedUpDatabase) *s3.Client {
 	if typed, ok := typedBucketKeys[database.bucket()]; ok && database.App != "" {
 		location.AccessKeyID, location.SecretAccessKey = typed.AccessKeyID, typed.SecretAccessKey
 	}
-	return awsServices.NewS3Client(location)
+	return location
 }
 
-// readInventoryAsking reads a database's backups. When the keys at hand can't, it asks for ones that
-// can, until they do or the operator leaves the question empty.
+// readInventoryAsking reads a database's backups.
 func readInventoryAsking(
 	ctx context.Context, database backedUpDatabase, revision int, canAsk bool,
 ) (inventory databaseInventory, err error) {
+	err = readBucketAsking(ctx, database.bucket(), database.instance, canAsk, func() (err error) {
+		inventory, err = readDatabaseInventoryFn(ctx, database, revision)
+		return err
+	})
+	if err != nil {
+		return databaseInventory{}, err
+	}
+	return inventory, nil
+}
+
+// readBucketAsking reads a database's bucket. When the keys at hand can't, it asks for ones that
+// can, until they do or the operator leaves the question empty.
+func readBucketAsking(ctx context.Context, bucket backupsBucket, database string, canAsk bool, read func() error) error {
 	for {
-		progress.While(os.Stderr, readingDatabaseBackups, func() {
-			inventory, err = readDatabaseInventoryFn(ctx, database, revision)
-		})
-		if err == nil {
-			return inventory, nil
+		var err error
+		progress.While(os.Stderr, readingDatabaseBackups, func() { err = read() })
+		if err == nil || errors.Is(err, errNoSnapshotRepository) {
+			return err
 		}
-		slog.WarnContext(ctx, "Couldn't read a database's backups", slog.String("database", database.instance), logger.Error(err))
-		if !canAsk || skippedBuckets[database.bucket()] {
-			return databaseInventory{}, err
+		slog.WarnContext(ctx, "Couldn't read a database's backups", slog.String("database", database), logger.Error(err))
+		if !canAsk || skippedBuckets[bucket] {
+			return err
 		}
 
-		keys, askErr := askBucketKeys(database.Bucket, database.instance)
+		keys, askErr := askBucketKeys(bucket.name, database)
 		if askErr != nil {
-			return databaseInventory{}, askErr
+			return askErr
 		}
 		if keys == nil {
-			skippedBuckets[database.bucket()] = true
-			return databaseInventory{}, err
+			skippedBuckets[bucket] = true
+			return err
 		}
-		typedBucketKeys[database.bucket()] = *keys
+		typedBucketKeys[bucket] = *keys
 	}
 }
 

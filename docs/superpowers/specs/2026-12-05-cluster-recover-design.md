@@ -30,12 +30,26 @@ It reads objects, not values keys, because a chart can have its database's setti
 | Data | Why, and what's planned |
 |---|---|
 | MariaDB | A peer is working on point in time for KubeAid (TODO below). |
-| MongoDB, also Graylog's | It has nightly dumps. A restore job in KubeAid is planned. |
-| OpenSearch | It can have daily snapshots in S3, and Velero skips its disks. Restoring the snapshot is planned. |
-| Postgres with only dumps | A restore job in KubeAid is planned. |
+| Dumps and snapshots recover can't confirm | See "Dumps and snapshots" below: they stay listed, each with the reason. |
 | Postgres in a chart without kubeaid-addons | Recover doesn't know that chart's restore settings. It lists where the backups are. |
 | Loki | Its logs stay in its own bucket, so it needs no restore. Untested, and the last logs that weren't uploaded are lost. |
 | Apps whose chart is in another repo | Recover can't read them, and names them. |
+
+## Dumps and snapshots
+
+A rebuild loads MongoDB, OpenSearch, and a Postgres that has only dumps, from the newest dump or snapshot (2026-12-27). KubeAid has no restore jobs, so ClusterAid makes the Job itself: the pod of the app's own backup CronJob, with its image, keys and bucket settings, and a restore command in place of the backup's.
+
+- Each dump job writes to a folder of its own, and the newest dump is picked by the time in its name. The overview shows that time. A dump from after the recovery began is the new cluster's own, so a rerun doesn't pick it.
+- For MongoDB and Postgres, the app's database objects are synced first, without the app. Once the database is ready, the Job loads the dump, then the whole app is synced.
+- OpenSearch's app is synced whole, then its snapshot is restored, before the other apps with dumps start.
+- The Job checks that the database is empty before it writes anything. One with data is left as it is.
+- When a restore fails, the rebuild goes on. The app is held back, because it would fill the empty database. The report has the reason, the log, the command to run the Job again, and says to sync the app after that. OpenSearch's app runs by then, so it isn't held back.
+- A Job that's done isn't run again.
+- The operator makes MongoDB's users again, with new passwords. Users made by hand in MongoDB aren't restored, and neither are OpenSearch's.
+
+These stay listed, with the reason: dumps in Azure storage, another backup image than KubeAid's own, a Postgres job that dumps another server, two jobs that write to one folder (the default folder of kubeaid-addons is the same for every app), and an OpenSearch whose repository isn't named after its bucket. OpenSearch's default curator image can't be pulled any more, so its app must name another one.
+
+The default Postgres dump job runs `pg_dumpall` as the app's user, who may not read the roles. That dump stops halfway and is uploaded anyway. The restore refuses it, because its end is missing. `usePgDump: true` makes a dump that works.
 
 ## Domains and DNS
 

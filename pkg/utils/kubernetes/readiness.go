@@ -190,6 +190,52 @@ func StorageApps(ctx context.Context) ([]StorageApp, error) {
 }
 
 func (m *ArgoCDAppManager) storageApps(ctx context.Context) ([]StorageApp, error) {
+	apps, err := m.readApps(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var storage []StorageApp
+	for i := range apps {
+		app, found := storageAppIn(&apps[i])
+		if found && app.Name == constants.ArgoCDAppSnapshotController {
+			storage = slices.Insert(storage, 0, app)
+			continue
+		}
+		if found {
+			storage = append(storage, app)
+		}
+	}
+	return storage, nil
+}
+
+// AppsWithCRDs lists the Apps that set up the given kinds, in the order of the kinds.
+func AppsWithCRDs(ctx context.Context, crds []string) ([]string, error) {
+	return newGlobalArgoCDAppManager().appsWithCRDs(ctx, crds)
+}
+
+func (m *ArgoCDAppManager) appsWithCRDs(ctx context.Context, crds []string) ([]string, error) {
+	apps, err := m.readApps(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var found []string
+	for _, crd := range crds {
+		for i := range apps {
+			setsUp := slices.ContainsFunc(apps[i].Status.Resources, func(resource argoCDV1Aplha1.ResourceStatus) bool {
+				return resource.Kind == "CustomResourceDefinition" && resource.Name == crd
+			})
+			if setsUp && !slices.Contains(found, apps[i].Name) {
+				found = append(found, apps[i].Name)
+			}
+		}
+	}
+	return found, nil
+}
+
+// readApps lists the Apps once ArgoCD knows what each creates, or can't tell.
+func (m *ArgoCDAppManager) readApps(ctx context.Context) ([]argoCDV1Aplha1.Application, error) {
 	var apps []argoCDV1Aplha1.Application
 	var unread []string
 	var listErr error
@@ -217,22 +263,10 @@ func (m *ArgoCDAppManager) storageApps(ctx context.Context) ([]StorageApp, error
 		return nil, errors.Join(errors.New("couldn't list the ArgoCD Apps"), listErr)
 	}
 	if len(unread) > 0 {
-		slog.WarnContext(ctx, "ArgoCD couldn't read some Apps, so a storage App among them isn't started early",
+		slog.WarnContext(ctx, "ArgoCD couldn't read some Apps, so what they create isn't known",
 			slog.Any("apps", unread))
 	}
-
-	var storage []StorageApp
-	for i := range apps {
-		app, found := storageAppIn(&apps[i])
-		if found && app.Name == constants.ArgoCDAppSnapshotController {
-			storage = slices.Insert(storage, 0, app)
-			continue
-		}
-		if found {
-			storage = append(storage, app)
-		}
-	}
-	return storage, nil
+	return apps, nil
 }
 
 func storageAppIn(app *argoCDV1Aplha1.Application) (StorageApp, bool) {

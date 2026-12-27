@@ -51,8 +51,12 @@ type foundDatabase struct {
 
 // foundData is what the apps keep outside git, apart from the databases ClusterAid sets up itself.
 type foundData struct {
-	databases  []foundDatabase
-	unrestored []unrestoredDatabase
+	databases []foundDatabase
+	// dumps are the databases that are loaded from a dump, and dumpFolders counts the backup jobs
+	// that write to each folder.
+	dumps       []dumpedDatabase
+	dumpFolders map[string]int
+	unrestored  []unrestoredDatabase
 	// inBuckets are apps that keep their data in a bucket of their own.
 	inBuckets []string
 	// unread are apps whose charts couldn't be read.
@@ -92,6 +96,7 @@ func (d *foundData) add(
 	setUpByClusterAid := slices.ContainsFunc(clusterDatabases(), func(known backedUpDatabase) bool {
 		return databaseApp(known) == app.Name
 	})
+	d.countDumpFolders(objects)
 	for i := range objects {
 		object := &objects[i]
 		switch object.GetKind() + "." + object.GroupVersionKind().Group {
@@ -107,14 +112,16 @@ func (d *foundData) add(
 				name: object.GetName(), engine: engineMariaDB, backedUp: mariaDBBackedUp(object.GetName(), objects),
 			})
 		case "MongoDBCommunity.mongodbcommunity.mongodb.com":
-			d.unrestored = append(d.unrestored, unrestoredDatabase{
-				name: object.GetName(), engine: engineMongoDB, backedUp: hasCronJob(objects, object.GetName()+"-backup"),
-			})
+			pod := backupPodOf(objects, object.GetName()+"-backup")
+			if pod == nil {
+				d.unrestored = append(d.unrestored, unrestoredDatabase{name: object.GetName(), engine: engineMongoDB})
+				continue
+			}
+			dump, why := mongoDump(object, pod)
+			d.addDump(app, object, object.GetName(), engineMongoDB, dump, why)
 		case "StatefulSet.apps":
 			if object.GetLabels()["app.kubernetes.io/name"] == "opensearch" {
-				d.addOnce(unrestoredDatabase{
-					name: app.Name, engine: engineOpenSearch, backedUp: hasCronJob(objects, "opensearch-s3-snapshot-create"),
-				})
+				d.addOpenSearch(app, object, objects)
 			}
 		case "ConfigMap.", "Secret.":
 			if keepsLogsInBucket(object) && !slices.Contains(d.inBuckets, app.Name) {
@@ -125,10 +132,25 @@ func (d *foundData) add(
 	return nil
 }
 
-func (d *foundData) addOnce(database unrestoredDatabase) {
-	if !slices.Contains(d.unrestored, database) {
-		d.unrestored = append(d.unrestored, database)
+// addOpenSearch lists an app's OpenSearch once, however many StatefulSets it has.
+func (d *foundData) addOpenSearch(
+	app *argoCDV1Alpha1.Application, statefulSet *unstructured.Unstructured, objects []unstructured.Unstructured,
+) {
+	listed := slices.ContainsFunc(d.unrestored, func(database unrestoredDatabase) bool {
+		return database.name == app.Name && database.engine == engineOpenSearch
+	}) || slices.ContainsFunc(d.dumps, func(dump dumpedDatabase) bool {
+		return dump.app == app.Name && dump.engine == engineOpenSearch
+	})
+	if listed {
+		return
 	}
+	pod := backupPodOf(objects, openSearchBackupJob)
+	if pod == nil {
+		d.unrestored = append(d.unrestored, unrestoredDatabase{name: app.Name, engine: engineOpenSearch})
+		return
+	}
+	dump, why := openSearchDump(statefulSet, objects, pod)
+	d.addDump(app, statefulSet, app.Name, engineOpenSearch, dump, why)
 }
 
 func (d *foundData) addPostgres(
@@ -136,9 +158,14 @@ func (d *foundData) addPostgres(
 	objects []unstructured.Unstructured, repos appRepos,
 ) error {
 	backups, backedUp := postgresBackups(cluster, objects)
+	if pod := backupPodOf(objects, cluster.GetName()+"-logical-backup"); pod != nil && !backedUp {
+		dump, why := postgresDump(cluster.GetName(), pod)
+		d.addDump(app, cluster, strings.TrimSuffix(cluster.GetName(), "-pgsql"), enginePostgres, dump, why)
+		return nil
+	}
 	listed := unrestoredDatabase{
 		name: strings.TrimSuffix(cluster.GetName(), "-pgsql"), engine: enginePostgres,
-		backedUp: backedUp || hasCronJob(objects, cluster.GetName()+"-logical-backup"), backups: backups.String(),
+		backedUp: backedUp, backups: backups.String(),
 	}
 	found := foundDatabase{backedUpDatabase: backedUpDatabase{instance: listed.name, namespace: cluster.GetNamespace()}}
 	if found.namespace == "" {
@@ -190,6 +217,7 @@ func (d *foundData) listShared() {
 		})
 		return true
 	})
+	d.listSharedDumps()
 }
 
 // postgresLocation is where a Postgres keeps its point-in-time backups.
@@ -315,12 +343,6 @@ func mariaDBBackedUp(name string, objects []unstructured.Unstructured) bool {
 		}
 		of, _, _ := unstructured.NestedString(object.Object, "spec", "mariaDbRef", "name")
 		return of == name
-	})
-}
-
-func hasCronJob(objects []unstructured.Unstructured, name string) bool {
-	return slices.ContainsFunc(objects, func(object unstructured.Unstructured) bool {
-		return object.GetKind() == "CronJob" && object.GetName() == name
 	})
 }
 

@@ -17,9 +17,9 @@ curl -fsSL --retry 3 --max-time 300 -o "${dir}/kubeaid.tar.gz" \
     "https://github.com/Obmondo/KubeAid/archive/${KUBEAID_VERSION}.tar.gz"
 mkdir "${dir}/kubeaid"
 charts=()
-for chart in kubeaid-addons keycloakx netbird gitea harbor nextcloud matomo traefik external-dns cert-manager; do
+for chart in kubeaid-addons keycloakx netbird gitea harbor nextcloud matomo traefik external-dns cert-manager graylog opensearch; do
     charts+=("*/argocd-helm-charts/${chart}/*")
 done
 tar -xzf "${dir}/kubeaid.tar.gz" -C "${dir}/kubeaid" --strip-components=1 --wildcards "${charts[@]}"
 
-CLUSTERAID_TEST_KUBEAID_DIR="${dir}/kubeaid" go test -count=1 -run '^TestKubeAid(NetBirdChart|ChartsDatabaseRecovery|DrillDatabases|DrillAppCharts|DrillStartsKeycloak|AppDatabases)$' ./pkg/core/
+CLUSTERAID_TEST_KUBEAID_DIR="${dir}/kubeaid" go test -count=1 -run '^TestKubeAid(NetBirdChart|ChartsDatabaseRecovery|DrillDatabases|DrillAppCharts|DrillStartsKeycloak|AppDatabases|Dumps|DumpsThatStayPlanned)$' ./pkg/core/

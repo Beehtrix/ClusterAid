@@ -39,6 +39,9 @@ type recoveryScope struct {
 	// databases are the ones recover restores.
 	databases []databaseInventory
 
+	// dumps are the databases that are loaded from a dump or a snapshot.
+	dumps []dumpRestore
+
 	// unrestored are the cluster's other databases.
 	unrestored []unrestoredDatabase
 
@@ -80,6 +83,8 @@ type unrestoredDatabase struct {
 	backups  string
 	// unreadable is set when recover could restore the database, but couldn't read its backups.
 	unreadable bool
+	// why says what keeps recover from restoring its backups, or that there are none yet.
+	why string
 }
 
 func (d unrestoredDatabase) label() string {
@@ -94,10 +99,17 @@ func (d unrestoredDatabase) restoreText() string {
 	switch {
 	case d.unreadable:
 		return d.label() + "its backups can't be read, restore it yourself"
-	case d.backedUp && d.engine == engineOpenSearch:
-		return d.label() + "planned, restore its snapshot yourself for now"
 	case d.backedUp:
-		return d.label() + "planned, restore it yourself for now"
+		text := d.label() + "planned, restore it yourself for now"
+		if d.engine == engineOpenSearch {
+			text = d.label() + "planned, restore its snapshot yourself for now"
+		}
+		if d.why != "" {
+			text += ": " + d.why
+		}
+		return text
+	case d.why != "":
+		return d.label() + d.why
 	}
 	return d.label() + "no backup, it starts empty"
 }
@@ -142,7 +154,12 @@ var readClusterFolderFn = func(ctx context.Context) (clusterFolder, error) {
 func newRecoveryScope(
 	keyBackups []kubernetes.SealedSecretsKeyBackup, databases []databaseInventory, folder clusterFolder,
 ) recoveryScope {
+	var dumps []dumpRestore
+	for _, dump := range folder.data.dumps {
+		dumps = append(dumps, dumpRestore{dumpedDatabase: dump})
+	}
 	return recoveryScope{
+		dumps:         dumps,
 		servers:       folder.servers,
 		keysTaken:     newestKeyBackup(keyBackups),
 		databases:     databases,
@@ -297,6 +314,10 @@ func (s recoveryScope) overviewLines(width int) []string {
 		}
 		rows = append(rows, scopeRow{database.instance, text})
 	}
+	for _, dump := range s.dumps {
+		listed := unrestoredDatabase{name: dump.name, engine: dump.engine}
+		rows = append(rows, scopeRow{dump.name, listed.label() + "from its newest " + dump.backup() + ", " + shortTime(dump.taken) + " UTC"})
+	}
 	for _, database := range s.unrestored {
 		text := database.restoreText()
 		if s.volumes && database.onVeleroDisk() && !database.backedUp {
@@ -328,6 +349,9 @@ func (s recoveryScope) lossRows(plan recoveryPlan, now time.Time) []scopeRow {
 	}
 	for _, restore := range plan.Databases {
 		rows = append(rows, scopeRow{restore.Instance, restore.goneAfterRebuild(now)})
+	}
+	for _, dump := range s.dumps {
+		rows = append(rows, scopeRow{dump.name, fmt.Sprintf("changes after %s UTC (%s)", exactTime(dump.taken), ago(now.Sub(dump.taken)))})
 	}
 	for _, database := range s.unrestored {
 		text := "everything"
@@ -389,7 +413,7 @@ func (s recoveryScope) steps(plan recoveryPlan, skipPRWorkflow bool) []string {
 	}
 	steps = append(steps, "You update DNS, if the ingress IP changed")
 	apps := "The apps start"
-	if len(plan.Databases) > 0 {
+	if len(plan.Databases) > 0 || len(s.dumps) > 0 {
 		apps += ", and the databases are restored"
 	}
 	steps = append(steps, apps)

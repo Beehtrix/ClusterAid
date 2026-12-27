@@ -107,7 +107,7 @@ func checksRefusal(secrets secretsCheck, inventories []databaseInventory) string
 	var problems []string
 	if len(secrets.closed) > 0 {
 		problems = append(problems, fmt.Sprintf("%s in kubeaid-config can't be opened with the backed-up keys",
-			pluralize(len(secrets.closed), "SealedSecret")))
+			pluralize(len(secrets.closed), kindSealedSecret)))
 	}
 	for _, inventory := range inventories {
 		if inventory.Gap {

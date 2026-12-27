@@ -72,10 +72,25 @@ type recoveryPlan struct {
 
 	// Volumes is unset when there was no Velero backup to pick.
 	Volumes *volumeRestore `yaml:"volumes,omitempty"`
+
+	// Dumps names the databases a rebuild loads from a dump or a snapshot. A rerun picks one from
+	// before Created again.
+	Dumps []string `yaml:"dumps,omitempty"`
 }
 
 // hasSettings reports whether the plan is saved in kubeaid-config, for a rerun to follow.
-func (p recoveryPlan) hasSettings() bool { return len(p.Databases) > 0 || p.Volumes != nil }
+func (p recoveryPlan) hasSettings() bool {
+	return len(p.Databases) > 0 || p.Volumes != nil || len(p.Dumps) > 0
+}
+
+// began is when an unfinished recovery started, or zero without one. Dumps from after it are the new
+// cluster's own.
+func (p *recoveryPlan) began() time.Time {
+	if p == nil {
+		return time.Time{}
+	}
+	return p.Created
+}
 
 func (p recoveryPlan) render() ([]byte, error) {
 	return yaml.Marshal(p)
