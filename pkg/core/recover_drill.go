@@ -180,15 +180,7 @@ func drillClusterRefusal() string {
 		return fmt.Sprintf("A drill can copy only Hetzner cloud (hcloud) clusters yet, and %s is a %s cluster.",
 			config.ParsedGeneralConfig.Cluster.Name, provider)
 	}
-	if !config.VPNClusterEnabled() {
-		return "A drill restores the Keycloak and NetBird databases of a VPN cluster, and " +
-			config.ParsedGeneralConfig.Cluster.Name + " isn't one (cluster.type)."
-	}
-	if len(backedUpDatabases()) == 0 {
-		return config.ParsedGeneralConfig.Cluster.Name + " has no database backups to restore " +
-			"(cloud.disasterRecovery.databaseBackups in general.yaml)."
-	}
-	if keys := config.ParsedSecretsConfig.DisasterRecovery; keys == nil || keys.DatabaseBackups == nil {
+	if keys := config.ParsedSecretsConfig.DisasterRecovery; len(backedUpDatabases()) > 0 && (keys == nil || keys.DatabaseBackups == nil) {
 		return "secrets.yaml has no disasterRecovery.databaseBackups keys to read the database backups with."
 	}
 	if hetznerConfig := config.ParsedGeneralConfig.Cloud.Hetzner; hetznerConfig == nil || hetznerConfig.ControlPlane.HCloud == nil {
@@ -261,14 +253,12 @@ func planDrill(ctx context.Context, provider drillCloud) (drillPlan, string) {
 		return drillPlan{}, "A k3d cluster named " + k3dName + " already runs on this machine. Pick another name."
 	}
 
-	var inventories []databaseInventory
-	progress.While(os.Stderr, readingDatabaseBackups, func() { inventories, err = takeDatabaseInventoryFn(ctx) })
+	inventories, data, err := readDrillBackups(ctx)
 	if err != nil {
 		return refuse("Couldn't read the database backups", err)
 	}
-	checkBackupsForDrill(ctx, inventories)
 	if !slices.ContainsFunc(inventories, databaseInventory.Restorable) {
-		return drillPlan{}, "No database has a finished backup, so there's nothing to test."
+		return drillPlan{}, nothingToTest(data.unrestored)
 	}
 	for i := range inventories {
 		inventories[i].LeaveOut = true
@@ -278,19 +268,16 @@ func planDrill(ctx context.Context, provider drillCloud) (drillPlan, string) {
 	if err != nil {
 		return refuse("Couldn't ask how to restore the databases", err)
 	}
-	plan := drillPlan{Name: name, Live: live, Branch: gitUtils.PRBranch(name, "drill"), Databases: picked.Databases}
+	plan := drillPlan{
+		Name: name, Live: live, Branch: gitUtils.PRBranch(name, "drill"), Databases: picked.Databases,
+		notTested: data.unrestored, unread: data.unread,
+	}
 	if len(plan.restores()) == 0 {
 		return drillPlan{}, "No database is left to restore, so the drill would prove nothing."
 	}
 
-	if plan.keys, err = askDrillBucketKeys(); err != nil {
+	if err := plan.pickKeys(); err != nil {
 		return refuse("Couldn't ask for the bucket keys", err)
-	}
-	if plan.keys == nil {
-		if err := askToUseLiveKeys(live); err != nil {
-			return refuse("Couldn't ask about the live bucket keys", err)
-		}
-		plan.keys, plan.liveKeys = config.ParsedSecretsConfig.DisasterRecovery.DatabaseBackups, true
 	}
 	progress.While(os.Stderr, "Checking that the keys can read the database backups", func() { err = checkDrillBucketKeys(ctx, plan) })
 	if err != nil {

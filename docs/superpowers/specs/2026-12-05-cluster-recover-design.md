@@ -6,9 +6,9 @@ Status, 2026-12-27: partly built, and tested only against stand-ins, never on a 
 |---|---|
 | Disaster recovery | Built for AWS, EKS, Azure and Hetzner (cloud, bare metal and hybrid). Bare metal, hybrid and EKS haven't run against real servers yet. Not for AKS: ClusterAid can't set up its backups yet. |
 | Restore in place | Built for every Postgres a rebuild can restore. |
-| Drill | Built for Hetzner cloud. Refused on AWS and Azure until KubeAid changes (TODO below). |
+| Drill | Built for Hetzner cloud, for every Postgres a rebuild can restore. Refused on AWS and Azure until KubeAid changes (TODO below). |
 | Control plane lost | Not built: it waits for the etcd snapshot backups (TODO below). |
-| Postgres, point in time | A rebuild and a restore in place restore every app's Postgres whose chart takes kubeaid-addons' restore settings. Drills know only Keycloak's and NetBird's. |
+| Postgres, point in time | A rebuild, a restore in place and a drill restore every app's Postgres whose chart takes kubeaid-addons' restore settings. |
 | Other data | See "What a rebuild doesn't restore yet" below. |
 | MariaDB, point in time | A peer is working on it for KubeAid (TODO below). |
 | Network and storage | A rebuild and a drill wait until the nodes, the CNI and the cluster's DNS are ready, every app that creates a storage class or a CSI driver works, and the storage class each database asks for exists. |

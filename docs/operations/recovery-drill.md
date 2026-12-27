@@ -4,8 +4,10 @@
 databases there from their backups, reports which came back, and then offers to delete the copy. The live cluster
 keeps running and isn't changed.
 
-It works for Hetzner cloud (hcloud) VPN clusters with database backups, on KubeAid 42.1.0 or newer. It needs a
-terminal to ask its questions on.
+It works for Hetzner cloud (hcloud) clusters on KubeAid 42.1.0 or newer. It needs a terminal to ask its questions on.
+
+It restores every Postgres that a rebuild can: Keycloak's and NetBird's, and each app's whose chart takes
+kubeaid-addons' restore settings. The other databases are listed as not tested, each with why.
 
 It doesn't run on AWS or Azure yet. On AWS, the copy's servers would have the live cluster's IAM role, which can write
 to its backups. On Azure, making the copy would take away the live cluster's access to Azure.
@@ -31,8 +33,9 @@ them before you delete it.
   whole project.
 - **Its Kubernetes API is on the internet**, behind login, and the copy holds the live data. Delete the drill when
   you're done with it.
-- **It holds keys to the backups bucket.** The drill asks for keys that can only read it. Without such keys it uses the
-  live ones, which can also write, once you type the live cluster's name.
+- **It holds keys to each bucket it restores from.** The drill asks for keys that can only read it. Without such keys it
+  uses the live ones, which can also write, once you type the live cluster's name. If the live keys can't read an app's
+  bucket and you have no others, its database is listed and the drill goes on.
 - **It holds Argo CD's deploy keys**, for `kubeaid-config` and for a private KubeAid fork. The drill refuses to start
   when one of them can push. See [Git and SSH keys](../setup/git-ssh-keys.md).
 

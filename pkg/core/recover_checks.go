@@ -187,7 +187,10 @@ func checkBackups(
 
 // checkSecretsForDrill checks the live cluster's key backups, which the copy itself doesn't use: it
 // has its own keys. What it can't read is a finding too, and doesn't stop the drill.
-func checkSecretsForDrill(ctx context.Context) (secretsCheck, error) {
+func checkSecretsForDrill(ctx context.Context, folder clusterFolder, folderErr error) (secretsCheck, error) {
+	if folderErr != nil {
+		return secretsCheck{}, fmt.Errorf("reading kubeaid-config: %w", folderErr)
+	}
 	leaveScratch, err := useScratchWorkspace()
 	if err != nil {
 		return secretsCheck{}, fmt.Errorf("making a temporary folder: %w", err)
@@ -199,17 +202,12 @@ func checkSecretsForDrill(ctx context.Context) (secretsCheck, error) {
 	if err != nil {
 		return secretsCheck{}, err
 	}
-	var folder clusterFolder
-	progress.While(os.Stderr, readingClusterFolder, func() { folder, err = readClusterFolderFn(ctx) })
-	if err != nil {
-		return secretsCheck{}, fmt.Errorf("reading kubeaid-config: %w", err)
-	}
 	return checkSecrets(folder, keyBackups)
 }
 
 // checkBackupsForDrill shows what the live cluster's backups can bring back.
-func checkBackupsForDrill(ctx context.Context, inventories []databaseInventory) {
-	secrets, err := checkSecretsForDrill(ctx)
+func checkBackupsForDrill(ctx context.Context, folder clusterFolder, folderErr error, inventories []databaseInventory) {
+	secrets, err := checkSecretsForDrill(ctx, folder, folderErr)
 	if err != nil {
 		printBackupChecks(nil, inventories)
 		fmt.Println(ui.Warning("  ✗ Couldn't check the secrets: "+err.Error()) + "\n")

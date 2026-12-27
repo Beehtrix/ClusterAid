@@ -129,8 +129,23 @@ func sourceObjects(
 		return plainObjects(sourceDir)
 	}
 
-	options := &helmValues.Options{}
-	release := app.Name
+	release, options, removeFiles, err := chartOptions(app, source, sourceDir, repoDir, refs, extraValues)
+	defer removeFiles()
+	if err != nil {
+		return nil, err
+	}
+	return renderChart(ctx, sourceDir, release, app.Spec.Destination.Namespace, options)
+}
+
+// chartOptions is the release name and the values Argo CD installs the app's chart with.
+// removeFiles deletes the temporary files among them.
+func chartOptions(
+	app *argoCDV1Alpha1.Application, source argoCDV1Alpha1.ApplicationSource,
+	sourceDir, repoDir string, refs map[string]string, extraValues string,
+) (release string, options *helmValues.Options, removeFiles func(), err error) {
+	options = &helmValues.Options{}
+	removeFiles = func() {}
+	release = app.Name
 	if helm := source.Helm; helm != nil {
 		if helm.ReleaseName != "" {
 			release = helm.ReleaseName
@@ -138,7 +153,7 @@ func sourceObjects(
 		for _, name := range helm.ValueFiles {
 			file, err := valuesFilePath(name, sourceDir, repoDir, refs)
 			if err != nil {
-				return nil, err
+				return "", nil, removeFiles, err
 			}
 			if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) && helm.IgnoreMissingValueFiles {
 				continue
@@ -154,9 +169,9 @@ func sourceObjects(
 		if len(bytes.TrimSpace(inline)) > 0 {
 			file, err := tempValuesFile(inline)
 			if err != nil {
-				return nil, err
+				return "", nil, removeFiles, err
 			}
-			defer func() { _ = os.Remove(file) }()
+			removeFiles = func() { _ = os.Remove(file) }
 			options.ValueFiles = append(options.ValueFiles, file)
 		}
 		for _, parameter := range helm.Parameters {
@@ -168,7 +183,7 @@ func sourceObjects(
 			options.Values = append(options.Values, set)
 		}
 	}
-	return renderChart(ctx, sourceDir, release, app.Spec.Destination.Namespace, options)
+	return release, options, removeFiles, nil
 }
 
 // valuesFilePath is where Argo CD reads a values file: in the repo a $ref names, or beside the chart.

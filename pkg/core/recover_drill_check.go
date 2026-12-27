@@ -33,7 +33,10 @@ var drillCharts = []string{
 // refuses what isn't known to be isolated, so a template that changes later stops the drill instead of
 // reaching the live cluster.
 func checkDrillFiles(clusterDir string, plan drillPlan, live *config.GeneralConfig) error {
-	hostnames := liveHostnames(live)
+	hostnames, buckets := liveHostnames(live), liveBuckets(live)
+	for _, restore := range plan.restores() {
+		buckets = append(buckets, drillBucketIn(live, restore.database).name)
+	}
 	var problems []error
 	err := filepath.WalkDir(clusterDir, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
@@ -47,7 +50,7 @@ func checkDrillFiles(clusterDir string, plan drillPlan, live *config.GeneralConf
 		if err != nil {
 			return err
 		}
-		for _, problem := range drillFileProblems(filepath.ToSlash(name), content, plan, live, hostnames) {
+		for _, problem := range drillFileProblems(filepath.ToSlash(name), content, plan, live, hostnames, buckets) {
 			problems = append(problems, fmt.Errorf("%s %s", name, problem))
 		}
 		return nil
@@ -55,7 +58,9 @@ func checkDrillFiles(clusterDir string, plan drillPlan, live *config.GeneralConf
 	return errors.Join(err, errors.Join(problems...))
 }
 
-func drillFileProblems(name string, content []byte, plan drillPlan, live *config.GeneralConfig, hostnames []string) []string {
+func drillFileProblems(
+	name string, content []byte, plan drillPlan, live *config.GeneralConfig, hostnames, buckets []string,
+) []string {
 	var problems []string
 	text := string(content)
 	for _, hostname := range hostnames {
@@ -74,7 +79,7 @@ func drillFileProblems(name string, content []byte, plan drillPlan, live *config
 	kind, _ := object["kind"].(string)
 
 	if kind != kindObjectStore {
-		for _, bucket := range liveBuckets(live) {
+		for _, bucket := range buckets {
 			if containsHostname(text, bucket) {
 				problems = append(problems, "names the live bucket "+bucket)
 			}
@@ -88,8 +93,8 @@ func drillFileProblems(name string, content []byte, plan drillPlan, live *config
 		return append(problems, drillAppProblems(object, plan, live)...)
 	case kind == "SealedSecret" && !strings.HasPrefix(name, "argocd-apps/"):
 		return problems
-	case kind == "ObjectStore" && strings.HasPrefix(name, drillDatabasesFolder+"/"):
-		return append(problems, objectStoreProblems(object, live)...)
+	case kind == kindObjectStore && strings.HasPrefix(name, drillDatabasesFolder+"/"):
+		return append(problems, objectStoreProblems(object, path.Base(path.Dir(name)), plan, live)...)
 	case kind == "" && path.Dir(name) == "argocd-apps" && strings.HasPrefix(path.Base(name), "values-"):
 		return append(problems, drillValuesProblems(path.Base(name), object, plan)...)
 	}
@@ -142,7 +147,7 @@ func drillAppProblems(app map[string]any, plan drillPlan, live *config.GeneralCo
 	return problems
 }
 
-func objectStoreProblems(store map[string]any, live *config.GeneralConfig) []string {
+func objectStoreProblems(store map[string]any, instance string, plan drillPlan, live *config.GeneralConfig) []string {
 	spec := table(store, "spec")
 	var problems []string
 	for key := range spec {
@@ -152,7 +157,9 @@ func objectStoreProblems(store map[string]any, live *config.GeneralConfig) []str
 		}
 	}
 	destination, _ := table(spec, "configuration")["destinationPath"].(string)
-	if !strings.HasPrefix(destination, "s3://"+live.Cloud.DisasterRecovery.DatabaseBackups.BucketName+"/cnpg/") {
+	if !slices.ContainsFunc(plan.restores(), func(restore databaseRestore) bool {
+		return restore.Instance == instance && destination == drillDestination(live, restore.database)
+	}) {
 		problems = append(problems, "reads "+destination)
 	}
 	return problems
@@ -244,6 +251,9 @@ func liveHostnames(live *config.GeneralConfig) []string {
 
 func liveBuckets(live *config.GeneralConfig) []string {
 	disasterRecovery := live.Cloud.DisasterRecovery
+	if disasterRecovery == nil {
+		return nil
+	}
 	buckets := []string{disasterRecovery.VeleroBackupsBucketName, disasterRecovery.SealedSecretsBackupsBucketName}
 	if disasterRecovery.DatabaseBackups != nil {
 		buckets = append(buckets, disasterRecovery.DatabaseBackups.BucketName)

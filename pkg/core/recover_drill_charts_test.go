@@ -28,7 +28,7 @@ func TestKubeAidDrillDatabases(t *testing.T) {
 	for _, name := range []string{"argocd-apps/values-keycloakx.yaml", "argocd-apps/values-netbird.yaml"} {
 		createFileFromTemplate(t.Context(), filepath.Join(liveDir, name), name+".tmpl", values)
 	}
-	databases, err := drillDatabases(plan, live, kubeAidDir, liveDir)
+	databases, err := drillDatabases(t.Context(), plan, live, appRepos{kubeAidDir: kubeAidDir, clusterDir: liveDir})
 	require.NoError(t, err)
 	require.Len(t, databases, 2)
 
