@@ -11,6 +11,7 @@ Status, 2026-12-27: partly built, and tested only against stand-ins, never on a 
 | Postgres, point in time | Built for Keycloak and NetBird. Other apps' Postgres is listed, not restored. |
 | Postgres dumps, MongoDB, MariaDB | Not built. Recover lists these databases as not restored. |
 | MariaDB, point in time | A peer is working on it for KubeAid (TODO below). |
+| Network and storage | A rebuild and a drill wait until the nodes, the CNI and the cluster's DNS are ready, every app that creates a storage class or a CSI driver works, and the storage class each database asks for exists. |
 | Volumes | On AWS and Azure, the disks in the newest finished Velero backup are restored before the apps start, without Postgres's. Choosing a backup or namespaces isn't built, and neither is restoring disks that Velero copied file by file from their pods. |
 | Recovery lock | Not built. |
 

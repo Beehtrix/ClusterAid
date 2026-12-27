@@ -72,6 +72,8 @@ type drillDatabase struct {
 
 func (d drillDatabase) appName() string { return "drill-" + d.restore.Instance }
 
+func (d drillDatabase) valuesFile() string { return "argocd-apps/values-" + d.appName() + ".yaml" }
+
 // Tests replace these.
 var (
 	sealDrillSecretFn    = kubernetes.SealIfPlaintextChanged
@@ -314,7 +316,7 @@ func (r *drillRun) render(ctx context.Context, clusterDir string) error {
 // bucket keys the restore reads with. They sync first.
 func (r *drillRun) renderDatabase(ctx context.Context, clusterDir string, database drillDatabase) error {
 	instance := database.restore.Instance
-	valuesFile := "argocd-apps/values-" + database.appName() + ".yaml"
+	valuesFile := database.valuesFile()
 	folder := path.Join(drillDatabasesFolder, instance)
 	drillFolder := path.Join("k8s", r.plan.Name)
 	forks := config.ParsedGeneralConfig.Forks

@@ -1301,36 +1301,43 @@ func summarizeCPNodesNetworking(nodes *coreV1.NodeList) (bool, []string) {
 			continue
 		}
 		cpCount++
-
-		readyOK := false
-		// NodeNetworkUnavailable absent from Conditions = network IS
-		// available. kubelet only sets the condition when there's a
-		// problem (typically: route controller hasn't initialized yet,
-		// or CNI hasn't reported Ready). So the default-true here is
-		// the correct interpretation.
-		netOK := true
-		for _, c := range node.Status.Conditions {
-			//nolint:exhaustive // only NodeReady and NodeNetworkUnavailable
-			// gate scheduling here; the other Node condition types
-			// (MemoryPressure, DiskPressure, PIDPressure) are intentionally ignored.
-			switch c.Type {
-			case coreV1.NodeReady:
-				readyOK = c.Status == coreV1.ConditionTrue
-			case coreV1.NodeNetworkUnavailable:
-				netOK = c.Status == coreV1.ConditionFalse
-			}
-		}
-		if !readyOK {
-			reasons = append(reasons, fmt.Sprintf("%s: Ready!=True", node.Name))
-		}
-		if !netOK {
-			reasons = append(reasons, fmt.Sprintf("%s: NetworkUnavailable=True", node.Name))
-		}
+		reasons = append(reasons, nodeNetworkingProblems(node)...)
 	}
 	if cpCount == 0 {
 		return false, []string{"no control-plane Nodes found"}
 	}
 	return len(reasons) == 0, reasons
+}
+
+// nodeNetworkingProblems says why pods can't run on the node, or can't reach the network from it.
+func nodeNetworkingProblems(node *coreV1.Node) []string {
+	readyOK := false
+	// NodeNetworkUnavailable absent from Conditions = network IS
+	// available. kubelet only sets the condition when there's a
+	// problem (typically: route controller hasn't initialized yet,
+	// or CNI hasn't reported Ready). So the default-true here is
+	// the correct interpretation.
+	netOK := true
+	for _, c := range node.Status.Conditions {
+		//nolint:exhaustive // only NodeReady and NodeNetworkUnavailable
+		// gate scheduling here; the other Node condition types
+		// (MemoryPressure, DiskPressure, PIDPressure) are intentionally ignored.
+		switch c.Type {
+		case coreV1.NodeReady:
+			readyOK = c.Status == coreV1.ConditionTrue
+		case coreV1.NodeNetworkUnavailable:
+			netOK = c.Status == coreV1.ConditionFalse
+		}
+	}
+
+	var reasons []string
+	if !readyOK {
+		reasons = append(reasons, fmt.Sprintf("%s: Ready!=True", node.Name))
+	}
+	if !netOK {
+		reasons = append(reasons, fmt.Sprintf("%s: NetworkUnavailable=True", node.Name))
+	}
+	return reasons
 }
 
 // WaitForMainClusterToBeReady waits for the main cluster to be ready to run

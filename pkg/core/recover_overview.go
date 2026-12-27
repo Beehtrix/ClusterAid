@@ -360,7 +360,7 @@ func (s recoveryScope) steps(plan recoveryPlan, skipPRWorkflow bool) []string {
 	if len(plan.Databases) > 0 && !s.settingsMerged {
 		steps = append(steps, merge+"the recovery settings")
 	}
-	steps = append(steps, "New servers are created")
+	steps = append(steps, "New servers are created, and their network and storage checked")
 	steps = append(steps, merge+"the cluster's address, if it changed")
 	if s.volumes {
 		steps = append(steps, "The disks are restored from the newest Velero backup")

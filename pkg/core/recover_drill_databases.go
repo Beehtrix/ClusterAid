@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"path"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -15,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/Obmondo/clusteraid/pkg/constants"
+	"github.com/Obmondo/clusteraid/pkg/utils"
 	"github.com/Obmondo/clusteraid/pkg/utils/kubernetes"
 	"github.com/Obmondo/clusteraid/pkg/utils/logger"
 	"github.com/Obmondo/clusteraid/pkg/utils/progress"
@@ -29,33 +31,32 @@ const cnpgHealthyPhase = "Cluster in healthy state"
 // Tests replace these.
 var (
 	drillDatabasePollInterval = 10 * time.Second
-	syncDrillAppFn            = func(ctx context.Context, name string) error { return kubernetes.SyncArgoCDApp(ctx, name, nil) }
-	waitForDrillAppFn         = kubernetes.WaitForArgoCDAppHealthy
 	drillClusterClientFn      = func(ctx context.Context) (client.Client, error) {
 		return kubernetes.CreateKubernetesClient(ctx, constants.OutputPathMainClusterKubeconfig)
 	}
 )
 
-// restoreDatabases syncs only what the databases need, then each database, and waits for them. One
+// restoreDatabases starts only what the databases need, then each database, and waits for them. One
 // that doesn't come back doesn't stop the others.
 func (r *drillRun) restoreDatabases(ctx context.Context) ([]drillResult, error) {
-	bar := progress.FromCtx(ctx)
-	for _, app := range []string{constants.ArgoCDAppHCloudCSIDriver, constants.ArgoCDAppCloudNativePG} {
-		release := bar.InProgress("Starting " + app)
-		err := syncDrillAppFn(ctx, app)
-		if err == nil {
-			err = waitForDrillAppFn(ctx, app)
-		}
-		release()
-		if err != nil {
-			return nil, fmt.Errorf("starting %s in the drill cluster: %w", app, err)
-		}
-		bar.Substep("Started " + app)
-	}
-
 	clusterClient, err := drillClusterClientFn(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reaching the drill cluster: %w", err)
+	}
+	valuesFiles := make([]string, 0, len(r.databases))
+	for _, database := range r.databases {
+		valuesFiles = append(valuesFiles, path.Join(utils.GetClusterDir(), database.valuesFile()))
+	}
+	if err := startNetworkAndStorage(ctx, clusterClient); err != nil {
+		return nil, fmt.Errorf("getting the drill cluster ready: %w", err)
+	}
+	if err := waitForDatabaseStorage(ctx, clusterClient, valuesFiles); err != nil {
+		return nil, fmt.Errorf("getting the drill cluster ready: %w", err)
+	}
+	operator := constants.ArgoCDAppCloudNativePG
+	operatorHealthy := func(ctx context.Context) error { return waitForAppHealthyFn(ctx, operator) }
+	if err := startApp(ctx, operator, operatorHealthy); err != nil {
+		return nil, fmt.Errorf("getting the drill cluster ready: %w", err)
 	}
 
 	results := make([]drillResult, len(r.databases))
@@ -63,7 +64,7 @@ func (r *drillRun) restoreDatabases(ctx context.Context) ([]drillResult, error) 
 	for i, database := range r.databases {
 		results[i].restore = database.restore
 		started[i] = time.Now()
-		if err := syncDrillAppFn(ctx, database.appName()); err != nil {
+		if err := syncArgoCDAppFn(ctx, database.appName(), nil); err != nil {
 			results[i].problem = "Argo CD couldn't create it: " + err.Error()
 		}
 	}

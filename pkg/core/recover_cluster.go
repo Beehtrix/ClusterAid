@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
 	"sync"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
 	"github.com/Obmondo/clusteraid/pkg/globals"
+	"github.com/Obmondo/clusteraid/pkg/utils"
 	"github.com/Obmondo/clusteraid/pkg/utils/assert"
 	"github.com/Obmondo/clusteraid/pkg/utils/failure"
 	"github.com/Obmondo/clusteraid/pkg/utils/kubernetes"
@@ -156,12 +158,9 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 		},
 		SkipClusterctlMove: false,
 	}
-	if scope.volumes {
-		bootstrapArgs.BeforeAppSync = func(ctx context.Context, clusterClient client.Client) {
-			var err error
-			if scope.disks, err = restoreDisksFn(ctx, clusterClient); err != nil {
-				stop(ctx, stoppedBeforeAppsReport(err))
-			}
+	bootstrapArgs.BeforeAppSync = func(ctx context.Context, clusterClient client.Client) {
+		if err := prepareForApps(ctx, clusterClient, &scope, plan); err != nil {
+			stop(ctx, stoppedBeforeAppsReport(err))
 		}
 	}
 
@@ -402,6 +401,27 @@ func sealedSecretsBucketKeys() *config.S3Credentials {
 		return nil
 	}
 	return credentials.SealedSecretsBackups
+}
+
+// prepareForApps makes the rebuilt cluster ready for the apps that use volumes: the network and the
+// storage first, then the disks from Velero, which can bring storage classes with them, and last the
+// databases' own.
+func prepareForApps(ctx context.Context, clusterClient client.Client, scope *recoveryScope, plan recoveryPlan) error {
+	if err := startNetworkAndStorage(ctx, clusterClient); err != nil {
+		return err
+	}
+	if scope.volumes {
+		var err error
+		if scope.disks, err = restoreDisksFn(ctx, clusterClient); err != nil {
+			return err
+		}
+	}
+
+	var valuesFiles []string
+	for _, restore := range plan.Databases {
+		valuesFiles = append(valuesFiles, path.Join(utils.GetClusterDir(), appValuesFile(restore.database)))
+	}
+	return waitForDatabaseStorage(ctx, clusterClient, valuesFiles)
 }
 
 // stoppedBeforeAppsReport says why the rebuild stopped before the apps, and how to carry on.
