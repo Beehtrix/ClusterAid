@@ -144,8 +144,8 @@ func TestKubeAidChartsDatabaseRecovery(t *testing.T) {
 		name     string
 		database backedUpDatabase
 	}{
-		{"keycloakx", backedUpDatabase{constants.PostgresInstanceKeycloak, constants.NamespaceKeycloak}},
-		{"netbird", backedUpDatabase{constants.PostgresInstanceNetBird, constants.NamespaceNetBird}},
+		{"keycloakx", backedUpDatabase{instance: constants.PostgresInstanceKeycloak, namespace: constants.NamespaceKeycloak}},
+		{"netbird", backedUpDatabase{instance: constants.PostgresInstanceNetBird, namespace: constants.NamespaceNetBird}},
 	} {
 		t.Run(app.name, func(t *testing.T) {
 			repoDir, clusterDir, workTree := initClusterFolder(t)

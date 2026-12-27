@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"path"
-	"slices"
 	"strings"
 	"time"
 
@@ -43,6 +42,8 @@ type BootstrapClusterArgs struct {
 	// is still reachable from this machine.
 	BeforeAppSync func(ctx context.Context, clusterClient client.Client)
 	AfterAppsUp   func(ctx context.Context)
+	// AfterAppSync runs once every app has synced, before the first backups.
+	AfterAppSync func(ctx context.Context, clusterClient client.Client)
 	// WaitForDatabase waits for the database an app starts on, once the app has synced. It reports
 	// false when the operator goes on without that database.
 	WaitForDatabase func(ctx context.Context, clusterClient client.Client, instance string) (back bool, err error)
@@ -233,20 +234,10 @@ func BootstrapCluster(ctx context.Context, args BootstrapClusterArgs) {
 	}
 	err = kubernetes.SyncAllArgoCDApps(ctx, args.SkipMonitoringSetup, orderedApps)
 	assert.AssertErrNil(ctx, err, "Failed syncing all ArgoCD apps")
-
-	if backups := initialBackups(); len(backups) > 0 {
-		bar.Describe("Creating initial backups")
-		for _, backup := range backups {
-			if slices.Contains(databases.missing, backup.database) {
-				continue
-			}
-			release := bar.InProgress("Starting the first " + backup.description)
-			err := backup.take(ctx, mainClusterClient)
-			release()
-			assert.AssertErrNil(ctx, err, "Failed starting the first "+backup.description)
-			bar.Substep("Started the first " + backup.description)
-		}
+	if args.AfterAppSync != nil {
+		args.AfterAppSync(ctx, mainClusterClient)
 	}
+	takeInitialBackups(ctx, mainClusterClient, databases.missing)
 
 	// Read the Keycloak admin password while kube-apiserver is still
 	// publicly reachable. After the disable step below, the kubeconfig's

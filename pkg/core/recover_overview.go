@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -43,6 +42,11 @@ type recoveryScope struct {
 	// unrestored are the cluster's other databases.
 	unrestored []unrestoredDatabase
 
+	// inBuckets are the apps whose data is still in a bucket of their own, and unread the ones whose
+	// charts couldn't be read.
+	inBuckets []string
+	unread    []string
+
 	// oldServersOff is set when the provider's API says that no server of the old cluster runs.
 	oldServersOff bool
 
@@ -59,14 +63,38 @@ const engineMariaDB = "MariaDB"
 // unrestoredDatabase is a database whose data recover doesn't bring back.
 type unrestoredDatabase struct {
 	name, engine string
-	// backedUp is set when the database has backups of its own, which the operator can restore.
+	// backedUp is set when the database has backups of its own, which the operator can restore, and
+	// backups says where, if it's known.
 	backedUp bool
+	backups  string
+	// unreadable is set when recover could restore the database, but couldn't read its backups.
+	unreadable bool
+}
+
+func (d unrestoredDatabase) label() string {
+	if strings.EqualFold(d.name, d.engine) {
+		return ""
+	}
+	return d.engine + ": "
+}
+
+// restoreText says what becomes of the database.
+func (d unrestoredDatabase) restoreText() string {
+	switch {
+	case d.unreadable:
+		return d.label() + "its backups can't be read, restore it yourself"
+	case d.backedUp && d.engine == engineOpenSearch:
+		return d.label() + "planned, restore its snapshot yourself for now"
+	case d.backedUp:
+		return d.label() + "planned, restore it yourself for now"
+	}
+	return d.label() + "no backup, it starts empty"
 }
 
 // clusterFolder is what the cluster's folder in kubeaid-config says about the rebuild.
 type clusterFolder struct {
 	servers       string
-	unrestored    []unrestoredDatabase
+	data          foundData
 	sealedSecrets []sealedSecretsV1Aplha1.SealedSecret
 }
 
@@ -77,16 +105,24 @@ var readClusterFolderFn = func(ctx context.Context) (clusterFolder, error) {
 		return clusterFolder{}, fmt.Errorf("setting up git: %w", err)
 	}
 	_ = git.CloneRepo(ctx, config.ParsedGeneralConfig.Forks.KubeaidConfigFork.URL, auth)
-	unrestored, err := unrestoredDatabasesIn(utils.GetClusterDir())
+	// The check bootstrap would do later, done while nothing has changed yet.
+	cloneAndCheckKubeAidFn(ctx, auth, true, true)
+	forks := config.ParsedGeneralConfig.Forks
+	data, err := findData(ctx, appRepos{
+		kubeAidURL: forks.KubeaidFork.URL, kubeAidDir: utils.GetKubeAidDir(),
+		configURL: forks.KubeaidConfigFork.URL, configDir: utils.GetKubeAidConfigDir(),
+		clusterDir: utils.GetClusterDir(),
+	})
 	if err != nil {
 		return clusterFolder{}, err
 	}
+	data.unrestored = append(databasesWithoutBackups(), data.unrestored...)
 	sealedSecrets, err := kubernetes.ReadSealedSecrets(utils.GetClusterDir())
 	if err != nil {
 		return clusterFolder{}, fmt.Errorf("reading the SealedSecrets: %w", err)
 	}
 	return clusterFolder{
-		servers: newServers(utils.GetClusterDir()), unrestored: unrestored, sealedSecrets: sealedSecrets,
+		servers: newServers(utils.GetClusterDir()), data: data, sealedSecrets: sealedSecrets,
 	}, nil
 }
 
@@ -97,7 +133,9 @@ func newRecoveryScope(
 		servers:       folder.servers,
 		keysTaken:     newestKeyBackup(keyBackups),
 		databases:     databases,
-		unrestored:    folder.unrestored,
+		unrestored:    folder.data.unrestored,
+		inBuckets:     folder.data.inBuckets,
+		unread:        folder.data.unread,
 		oldServersOff: globals.CloudProviderName == constants.CloudProviderHetzner,
 		volumes:       veleroEnabled() && config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackupsBucketName != "",
 	}
@@ -171,80 +209,15 @@ func newServers(clusterDir string) string {
 	return fmt.Sprintf("%s, %d workers", servers, smallest)
 }
 
-// unrestoredDatabasesIn lists the databases the values files in the cluster's kubeaid-config folder
-// set up through kubeaid-addons, without the ones recover restores.
-func unrestoredDatabasesIn(clusterDir string) ([]unrestoredDatabase, error) {
-	files, err := filepath.Glob(path.Join(clusterDir, "argocd-apps", "values*.y*ml"))
-	if err != nil {
-		return nil, fmt.Errorf("listing the values files: %w", err)
-	}
-
-	// Their Postgres is known from general.yaml, whatever its values file says.
-	known := clusterDatabases()
-
+// databasesWithoutBackups lists the databases ClusterAid sets up when general.yaml sets no backups.
+func databasesWithoutBackups() []unrestoredDatabase {
 	var found []unrestoredDatabase
-	for _, database := range known {
+	for _, database := range clusterDatabases() {
 		if !slices.Contains(backedUpDatabases(), database) {
-			found = append(found, unrestoredDatabase{name: database.instance, engine: "Postgres"})
+			found = append(found, unrestoredDatabase{name: database.instance, engine: enginePostgres})
 		}
-	}
-	for _, file := range files {
-		contents, err := os.ReadFile(file)
-		if err != nil {
-			return nil, fmt.Errorf("reading %s: %w", filepath.Base(file), err)
-		}
-		var values map[string]any
-		if err := yaml.Unmarshal(contents, &values); err != nil {
-			return nil, fmt.Errorf("parsing %s: %w", filepath.Base(file), err)
-		}
-
-		isKnown := slices.ContainsFunc(known, func(database backedUpDatabase) bool {
-			return path.Base(appValuesFile(database)) == filepath.Base(file)
-		})
-		if !isKnown {
-			found = append(found, databasesInValues(values, "Postgres", "postgresql", "backups", "logicalbackup")...)
-		}
-		found = append(found, databasesInValues(values, engineMariaDB, "mariadb", "backup")...)
-		found = append(found, databasesInValues(values, "MongoDB", "mongodb", "logicalbackup")...)
-	}
-	return found, nil
-}
-
-// databasesInValues reads one engine's settings under global: the database there, and each of its
-// instances. Values are the operator's own, so what doesn't look like kubeaid-addons' is skipped.
-func databasesInValues(values map[string]any, engine, key string, backupKeys ...string) []unrestoredDatabase {
-	settings := subValues(subValues(values, "global"), key)
-	all := []map[string]any{settings}
-	instances, _ := settings["instances"].([]any)
-	for _, instance := range instances {
-		if instance, ok := instance.(map[string]any); ok {
-			all = append(all, instance)
-		}
-	}
-
-	var found []unrestoredDatabase
-	for _, database := range all {
-		backedUp := slices.ContainsFunc(backupKeys, func(key string) bool { return switchedOn(subValues(database, key)) })
-		if !switchedOn(database) && !backedUp {
-			continue
-		}
-		name, _ := database["instanceName"].(string)
-		if name == "" {
-			name = "(unnamed)"
-		}
-		found = append(found, unrestoredDatabase{name: name, engine: engine, backedUp: backedUp})
 	}
 	return found
-}
-
-func subValues(values map[string]any, key string) map[string]any {
-	sub, _ := values[key].(map[string]any)
-	return sub
-}
-
-func switchedOn(values map[string]any) bool {
-	enabled, _ := values["enabled"].(bool)
-	return enabled
 }
 
 // scopeRow is one line of the overview or the plan: a name, and what happens to it.
@@ -297,11 +270,17 @@ func (s recoveryScope) overviewLines(width int) []string {
 		rows = append(rows, scopeRow{database.instance, text})
 	}
 	for _, database := range s.unrestored {
-		text := "✗ " + database.engine + " without a backup of its own"
-		if database.backedUp {
-			text = "✗ " + database.engine + ": recover can't restore it yet"
+		text := database.restoreText()
+		if s.volumes && database.onVeleroDisk() && !database.backedUp {
+			text = database.label() + "only what the Velero backup holds"
 		}
-		rows = append(rows, scopeRow{database.name, ui.Warning(text)})
+		rows = append(rows, scopeRow{database.name, ui.Warning("✗ " + text)})
+	}
+	for _, app := range s.inBuckets {
+		rows = append(rows, scopeRow{app, "its logs are still in its own bucket"})
+	}
+	if len(s.unread) > 0 {
+		rows = append(rows, scopeRow{"Not checked", ui.Warning("✗ " + strings.Join(s.unread, ", ") + ": couldn't read their charts")})
 	}
 	disks := scopeRow{"Other disks", ui.Warning("✗ no backup: they start empty")}
 	if s.volumes {
@@ -321,7 +300,7 @@ func (s recoveryScope) lossRows(plan recoveryPlan, now time.Time) []scopeRow {
 		if s.volumes && database.onVeleroDisk() {
 			text = "what the Velero backup doesn't hold"
 		}
-		if database.backedUp {
+		if database.backedUp || database.unreadable {
 			text += ", until you restore its backup yourself"
 		}
 		rows = append(rows, scopeRow{database.name, text})

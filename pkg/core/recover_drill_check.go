@@ -73,7 +73,7 @@ func drillFileProblems(name string, content []byte, plan drillPlan, live *config
 	}
 	kind, _ := object["kind"].(string)
 
-	if kind != "ObjectStore" {
+	if kind != kindObjectStore {
 		for _, bucket := range liveBuckets(live) {
 			if containsHostname(text, bucket) {
 				problems = append(problems, "names the live bucket "+bucket)

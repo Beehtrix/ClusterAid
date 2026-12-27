@@ -118,6 +118,10 @@ func raiseRevisions(ctx context.Context, generalConfigFile string, plan recovery
 		return nil
 	}
 	for _, restore := range plan.Databases {
+		// Only ClusterAid's own databases have their revision there. An app's is in its values file.
+		if restore.database.App != "" {
+			continue
+		}
 		expression := fmt.Sprintf(".cloud.disasterRecovery.databaseBackups.revisions.%s = %d",
 			restore.Instance, restore.NewRevision)
 		if err := yqEdit(ctx, generalConfigFile, expression); err != nil {
@@ -134,11 +138,14 @@ func raiseLocalRevisions(ctx context.Context, plan recoveryPlan) error {
 		return err
 	}
 
-	backups := config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups
-	if backups.Revisions == nil {
-		backups.Revisions = map[string]int{}
-	}
 	for _, restore := range plan.Databases {
+		if restore.database.App != "" {
+			continue
+		}
+		backups := config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups
+		if backups.Revisions == nil {
+			backups.Revisions = map[string]int{}
+		}
 		backups.Revisions[restore.Instance] = restore.NewRevision
 	}
 
@@ -162,15 +169,19 @@ func backToNormal(plan recoveryPlan) clusterFolderChange {
 			return err
 		}
 
-		if _, err := os.Stat(path.Join(clusterDir, recoveryPlanFile)); errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		// Staged here, since committing stages only files that are still on disk.
-		if _, err := workTree.Remove(path.Join(relativeDir, recoveryPlanFile)); err != nil {
-			return fmt.Errorf("removing %s: %w", recoveryPlanFile, err)
-		}
+		return removePlan(clusterDir, relativeDir, workTree)
+	}
+}
+
+func removePlan(clusterDir, relativeDir string, workTree *goGit.Worktree) error {
+	if _, err := os.Stat(path.Join(clusterDir, recoveryPlanFile)); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
+	// Staged here, since committing stages only files that are still on disk.
+	if _, err := workTree.Remove(path.Join(relativeDir, recoveryPlanFile)); err != nil {
+		return fmt.Errorf("removing %s: %w", recoveryPlanFile, err)
+	}
+	return nil
 }
 
 func removeRecoverSettings(ctx context.Context, clusterDir string, plan recoveryPlan) error {

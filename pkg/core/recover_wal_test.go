@@ -56,7 +56,7 @@ func walInventory(t *testing.T, backups int, wal []int) databaseInventory {
 		}
 	}
 	inventory, err := readDatabaseInventory(context.Background(), &fakeBucket{objects: objects},
-		backedUpDatabase{constants.PostgresInstanceKeycloak, constants.NamespaceKeycloak}, 2)
+		backedUpDatabase{instance: constants.PostgresInstanceKeycloak, namespace: constants.NamespaceKeycloak}, 2)
 	require.NoError(t, err)
 	return inventory
 }

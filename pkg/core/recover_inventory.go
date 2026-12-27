@@ -78,9 +78,9 @@ func takeDatabaseInventory(ctx context.Context, client awsServices.S3API) ([]dat
 func readDatabaseInventory(
 	ctx context.Context, client awsServices.S3API, database backedUpDatabase, revision int,
 ) (databaseInventory, error) {
-	bucket := config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups.BucketName
+	bucket := database.backupBucket()
 	inventory := databaseInventory{backedUpDatabase: database, Revision: revision}
-	folder := backupFolder(database.instance, revision)
+	folder := database.backupFolder(revision)
 
 	baseBackups, err := readBaseBackups(ctx, client, bucket, folder+"base/")
 	if err != nil {
@@ -99,8 +99,19 @@ func readDatabaseInventory(
 }
 
 // backupFolder is a database's point-in-time folder in the backups bucket.
-func backupFolder(instance string, revision int) string {
-	return fmt.Sprintf("cnpg/%s/revision-%d/", instance, revision)
+func (d backedUpDatabase) backupFolder(revision int) string {
+	folder := "cnpg/" + d.instance
+	if d.App != "" {
+		folder = d.Folder
+	}
+	return path.Join(folder, backupFolderPrefix+strconv.Itoa(revision)) + "/"
+}
+
+func (d backedUpDatabase) backupBucket() string {
+	if d.App != "" {
+		return d.Bucket
+	}
+	return config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups.BucketName
 }
 
 // readBaseBackups returns each finished base backup under prefix: barman keeps one folder per
@@ -193,20 +204,11 @@ func listObjects(
 	}
 }
 
-// databaseBucketClient reaches the backups bucket with the keys in secrets.yaml.
-func databaseBucketClient() awsServices.S3API {
-	backups := config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups
-	keys := config.ParsedSecretsConfig.DisasterRecovery.DatabaseBackups
-	return awsServices.NewS3Client(awsServices.S3Location{
-		Endpoint:        backups.Endpoint,
-		Region:          backups.Region,
-		AccessKeyID:     keys.AccessKeyID,
-		SecretAccessKey: keys.SecretAccessKey,
-	})
-}
-
 // databaseApp is the ArgoCD App a database belongs to.
 func databaseApp(database backedUpDatabase) string {
+	if database.App != "" {
+		return database.App
+	}
 	if database.instance == constants.PostgresInstanceKeycloak {
 		return constants.ArgoCDAppKeycloakx
 	}
@@ -215,13 +217,15 @@ func databaseApp(database backedUpDatabase) string {
 
 // appValuesFile is the values file in kubeaid-config holding a database's settings.
 func appValuesFile(database backedUpDatabase) string {
+	if database.ValuesFile != "" {
+		return database.ValuesFile
+	}
 	return "argocd-apps/values-" + databaseApp(database) + ".yaml"
 }
 
 // backupFolderEmpty reports whether a database's revision-N folder holds nothing.
-func backupFolderEmpty(ctx context.Context, client awsServices.S3API, instance string, revision int) (bool, error) {
-	bucket := config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups.BucketName
+func backupFolderEmpty(ctx context.Context, client awsServices.S3API, database backedUpDatabase, revision int) (bool, error) {
 	empty := true
-	err := listObjects(ctx, client, bucket, backupFolder(instance, revision), func(string, time.Time) { empty = false })
+	err := listObjects(ctx, client, database.backupBucket(), database.backupFolder(revision), func(string, time.Time) { empty = false })
 	return empty, err
 }

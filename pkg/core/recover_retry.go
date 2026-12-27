@@ -274,7 +274,7 @@ func (r *databaseRestores) tryAgain(ctx context.Context, index int, failedUID ty
 		}
 	}
 
-	empty, err := backupFolderEmptyFn(ctx, restore.Instance, restore.NewRevision)
+	empty, err := backupFolderEmptyFn(ctx, restore.database, restore.NewRevision)
 	if err != nil {
 		return fmt.Errorf("checking its new backup folder: %w", err)
 	}
@@ -292,7 +292,7 @@ func (r *databaseRestores) change(ctx context.Context, index int, restore databa
 	current := r.plan.Databases[index]
 	restore.OldRevision, restore.AutomaticSync = current.OldRevision, current.AutomaticSync
 	restore.ClusterUID = cmp.Or(failedUID, current.ClusterUID)
-	revision, err := nextEmptyRevision(ctx, restore.Instance, current.NewRevision)
+	revision, err := nextEmptyRevision(ctx, restore.database, current.NewRevision)
 	if err != nil {
 		return err
 	}
@@ -342,7 +342,7 @@ func (r *databaseRestores) replace(ctx context.Context, index int) error {
 // empty backup folder of its own.
 func (r *databaseRestores) leave(ctx context.Context, index int, failedUID types.UID, problem error) {
 	restore := r.plan.Databases[index]
-	revision, err := nextEmptyRevision(ctx, restore.Instance, restore.NewRevision)
+	revision, err := nextEmptyRevision(ctx, restore.database, restore.NewRevision)
 	if err != nil {
 		// The backups may be out of reach, which is why the restore failed. The next one is as good a guess.
 		slog.InfoContext(ctx, "Couldn't look for an empty backup folder", logger.Error(err))
@@ -364,9 +364,17 @@ func (r *databaseRestores) finish() clusterFolderChange {
 			return err
 		}
 		plan := r.plan
-		plan.Kind, plan.Databases = string(recoverKindRestoreInPlace), r.left
+		plan.Kind, plan.Databases = string(recoverKindRestoreInPlace), r.leftInPlace()
+		if len(plan.Databases) == 0 {
+			return removePlan(clusterDir, relativeDir, workTree)
+		}
 		return writePlan(clusterDir, plan)
 	}
+}
+
+// leftInPlace are the left databases a restore in place can carry on with: ClusterAid's own.
+func (r *databaseRestores) leftInPlace() []databaseRestore {
+	return slices.DeleteFunc(slices.Clone(r.left), func(left databaseRestore) bool { return left.database.App != "" })
 }
 
 func writePlan(clusterDir string, plan recoveryPlan) error {
@@ -397,7 +405,7 @@ func (r *databaseRestores) stoppedRebuildReport(instance string, problem error) 
 	restore := r.plan.Databases[r.indexOf(instance)]
 	return fmt.Sprintf("Stopped at the %s database, which isn't restored: %s.\n  Its backups are untouched, in %s. "+
 		"The new servers keep running. Fix the cause, then run `%s` again: it carries on from here.",
-		instance, problem, backupFolder(instance, restore.OldRevision), rerunCommand())
+		instance, problem, restore.database.backupFolder(restore.OldRevision), rerunCommand())
 }
 
 // afterAppSync waits for the database an app of the rebuilt cluster starts on, and settles it when
@@ -452,4 +460,27 @@ func restoreGaveUp(ctx context.Context, clusterClient client.Client, database ba
 		return errRestoreGaveUp
 	}
 	return fmt.Errorf("%w: %s", errRestoreGaveUp, why)
+}
+
+// waitForAppDatabases waits for the databases of the apps ClusterAid doesn't set up itself, once
+// every app has synced, and starts their first new backup. It returns the one the run stops at.
+func (r *databaseRestores) waitForAppDatabases(ctx context.Context, clusterClient client.Client) (instance string, err error) {
+	for i := range r.plan.Databases {
+		database := r.plan.Databases[i].database
+		if database.App == "" {
+			continue
+		}
+		back, err := r.afterAppSync(ctx, clusterClient, database.instance)
+		if err != nil {
+			return database.instance, err
+		}
+		if !back {
+			continue
+		}
+		if err := createBaseBackupFn(ctx, clusterClient, database.namespace, database.instance); err != nil {
+			// Its schedule takes the next one, and the database is back.
+			slog.WarnContext(ctx, "Couldn't start the first backup", slog.String("database", database.instance), logger.Error(err))
+		}
+	}
+	return "", nil
 }

@@ -35,8 +35,8 @@ import (
 )
 
 var (
-	testKeycloak = backedUpDatabase{constants.PostgresInstanceKeycloak, constants.NamespaceKeycloak}
-	testNetBird  = backedUpDatabase{constants.PostgresInstanceNetBird, constants.NamespaceNetBird}
+	testKeycloak = backedUpDatabase{instance: constants.PostgresInstanceKeycloak, namespace: constants.NamespaceKeycloak}
+	testNetBird  = backedUpDatabase{instance: constants.PostgresInstanceNetBird, namespace: constants.NamespaceNetBird}
 )
 
 func oldUID(database backedUpDatabase) types.UID { return types.UID("old-" + database.instance) }
@@ -215,8 +215,8 @@ func setUpInPlaceTest(t *testing.T) *inPlaceWorld {
 		inventory.backedUpDatabase, inventory.Revision = database, revision
 		return inventory, nil
 	}
-	backupFolderEmptyFn = func(_ context.Context, instance string, revision int) (bool, error) {
-		return !w.usedFolders[fmt.Sprintf("%s-%d", instance, revision)], nil
+	backupFolderEmptyFn = func(_ context.Context, database backedUpDatabase, revision int) (bool, error) {
+		return !w.usedFolders[fmt.Sprintf("%s-%d", database.instance, revision)], nil
 	}
 	createBaseBackupFn = func(_ context.Context, _ client.Client, _, instance string) error {
 		w.record("base backup %s", instance)
@@ -905,7 +905,7 @@ func TestBackupFolderEmpty(t *testing.T) {
 	bucket := &fakeBucket{objects: map[string]fakeObject{"cnpg/keycloak/revision-10/wals/01.gz": {}}}
 
 	for revision, want := range map[int]bool{1: true, 10: false} {
-		empty, err := backupFolderEmpty(context.Background(), bucket, constants.PostgresInstanceKeycloak, revision)
+		empty, err := backupFolderEmpty(context.Background(), bucket, testKeycloak, revision)
 		require.NoError(t, err)
 		assert.Equal(t, want, empty, revision)
 	}

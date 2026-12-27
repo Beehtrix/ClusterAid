@@ -368,7 +368,7 @@ func (r *drillRun) renderDatabase(ctx context.Context, clusterDir string, databa
 	}
 	if err := writeYAML(path.Join(clusterDir, folder, "object-store.yaml"), map[string]any{
 		"apiVersion": "barmancloud.cnpg.io/v1",
-		"kind":       "ObjectStore",
+		"kind":       kindObjectStore,
 		"metadata":   map[string]any{"name": instance + "-pgsql-backups", "annotations": syncFirst},
 		"spec":       map[string]any{"configuration": configuration},
 	}); err != nil {

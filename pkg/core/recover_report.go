@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -238,30 +239,46 @@ func (c secretsCheck) sealAgainStep() []ui.Step {
 func (d unrestoredDatabase) onVeleroDisk() bool { return d.engine == engineMariaDB }
 
 func (d unrestoredDatabase) reportText(volumes bool) string {
-	switch {
-	case volumes && d.onVeleroDisk():
-		return d.engine + ": only what the Velero backup holds"
-	case d.backedUp:
-		return d.engine + ": recover can't restore it yet"
+	if volumes && d.onVeleroDisk() && !d.backedUp {
+		return d.label() + "only what the Velero backup holds"
 	}
-	return d.engine + ": it has no backup of its own"
+	if d.backups != "" {
+		return d.restoreText() + ". Its backups are in " + d.backups
+	}
+	return d.restoreText()
 }
 
 // restoreLeftSteps is how to bring back the databases that were left.
 func (r *databaseRestores) restoreLeftSteps() []ui.Step {
-	if len(r.left) == 0 {
-		return nil
-	}
+	var steps []ui.Step
 	var names, commands []string
-	for _, restore := range r.left {
+	for _, restore := range r.leftInPlace() {
 		names = append(names, restore.Instance)
 		commands = append(commands, databaseLogsCommand(restore.database))
 	}
-	return []ui.Step{{
-		Text:     "Find out what stopped " + strings.Join(names, " and ") + ", fix it, then restore again:",
-		Commands: append(commands, clusterCommand("cluster recover --"+constants.FlagNameKind+" "+string(recoverKindRestoreInPlace))),
-		Notes:    []string{"The backups are untouched."},
-	}}
+	if len(names) > 0 {
+		steps = append(steps, ui.Step{
+			Text:     "Find out what stopped " + strings.Join(names, " and ") + ", fix it, then restore again:",
+			Commands: append(commands, clusterCommand("cluster recover --"+constants.FlagNameKind+" "+string(recoverKindRestoreInPlace))),
+			Notes:    []string{"The backups are untouched."},
+		})
+	}
+	for _, restore := range r.left {
+		if restore.database.App == "" {
+			continue
+		}
+		steps = append(steps, ui.Step{
+			Text:     "Find out what stopped " + restore.Instance + ", and fix it:",
+			Commands: []string{databaseLogsCommand(restore.database)},
+			Notes: []string{
+				fmt.Sprintf("Then delete its failed Cluster %s and sync %s in ArgoCD: it restores again.",
+					restore.database.clusterName(), restore.database.App),
+				"Once it's back, remove global.postgresql.recover from " + path.Base(restore.database.ValuesFile) + ".",
+				"The backups are untouched.",
+			},
+		})
+	}
+	return steps
 }
 
 // useClusterSteps is how to get back into a rebuilt cluster.

@@ -1,0 +1,153 @@
+// Copyright 2026 Obmondo
+// SPDX-License-Identifier: Apache-2.0
+
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+
+	"github.com/charmbracelet/huh"
+
+	awsServices "github.com/Obmondo/clusteraid/pkg/cloud/aws/services"
+	"github.com/Obmondo/clusteraid/pkg/config"
+	"github.com/Obmondo/clusteraid/pkg/constants"
+	"github.com/Obmondo/clusteraid/pkg/utils/failure"
+	"github.com/Obmondo/clusteraid/pkg/utils/logger"
+	"github.com/Obmondo/clusteraid/pkg/utils/progress"
+	"github.com/Obmondo/clusteraid/pkg/utils/ui"
+)
+
+// backupsBucket is a bucket an app's database keeps its backups in.
+type backupsBucket struct{ endpoint, name string }
+
+// typedBucketKeys are the keys the operator typed in this run, for buckets the ones in secrets.yaml
+// can't read. They're only ever read with, and never saved.
+var typedBucketKeys = map[backupsBucket]config.S3Credentials{}
+
+func (d backedUpDatabase) bucket() backupsBucket { return backupsBucket{d.Endpoint, d.Bucket} }
+
+// databaseBucketClient reaches the bucket with the database's backups.
+func databaseBucketClient(database backedUpDatabase) awsServices.S3API {
+	location := awsServices.S3Location{Endpoint: database.Endpoint, Region: constants.DefaultS3Region}
+	if databaseBackupsEnabled() {
+		backups := config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups
+		if database.App == "" || database.Endpoint == backups.Endpoint {
+			location.Endpoint, location.Region = backups.Endpoint, backups.Region
+		}
+	}
+	if keys := config.ParsedSecretsConfig.DisasterRecovery; keys != nil && keys.DatabaseBackups != nil {
+		location.AccessKeyID, location.SecretAccessKey = keys.DatabaseBackups.AccessKeyID, keys.DatabaseBackups.SecretAccessKey
+	}
+	if typed, ok := typedBucketKeys[database.bucket()]; ok && database.App != "" {
+		location.AccessKeyID, location.SecretAccessKey = typed.AccessKeyID, typed.SecretAccessKey
+	}
+	return awsServices.NewS3Client(location)
+}
+
+// readInventoryAsking reads a database's backups. When the keys at hand can't, it asks for ones that
+// can, until they do or the operator leaves the question empty.
+func readInventoryAsking(
+	ctx context.Context, database backedUpDatabase, revision int, canAsk bool,
+) (inventory databaseInventory, err error) {
+	for {
+		progress.While(os.Stderr, readingDatabaseBackups, func() {
+			inventory, err = readDatabaseInventoryFn(ctx, database, revision)
+		})
+		if err == nil {
+			return inventory, nil
+		}
+		slog.WarnContext(ctx, "Couldn't read a database's backups", slog.String("database", database.instance), logger.Error(err))
+		if !canAsk || skippedBuckets[database.bucket()] {
+			return databaseInventory{}, err
+		}
+
+		keys, askErr := askBucketKeys(database.Bucket, database.instance)
+		if askErr != nil {
+			return databaseInventory{}, askErr
+		}
+		if keys == nil {
+			skippedBuckets[database.bucket()] = true
+			return databaseInventory{}, err
+		}
+		typedBucketKeys[database.bucket()] = *keys
+	}
+}
+
+// skippedBuckets are the ones the operator gave no keys for, so the next app doesn't ask again.
+var skippedBuckets = map[backupsBucket]bool{}
+
+// readAppInventories reads the backups of each app's Postgres. One that can't be read is returned as
+// not restored, and the rest goes on.
+func readAppInventories(
+	ctx context.Context, databases []foundDatabase, canAsk bool,
+) (inventories []databaseInventory, unread []unrestoredDatabase, err error) {
+	for _, database := range databases {
+		inventory, err := readInventoryAsking(ctx, database.backedUpDatabase, database.revision, canAsk)
+		if errors.Is(err, huh.ErrUserAborted) {
+			return nil, nil, err
+		}
+		if err != nil {
+			unread = append(unread, unrestoredDatabase{
+				name: database.instance, engine: enginePostgres, unreadable: true,
+				backups: fmt.Sprintf("s3://%s/%s", database.Bucket, strings.TrimSuffix(database.backupFolder(database.revision), "/")),
+			})
+			continue
+		}
+		inventories = append(inventories, inventory)
+	}
+	return inventories, unread, nil
+}
+
+// askBucketKeys returns nil when the operator has no keys for the bucket. Tests replace it.
+var askBucketKeys = func(bucket, database string) (*config.S3Credentials, error) {
+	var id, secret string
+	if err := ui.NewForm(huh.NewGroup(bucketKeysQuestions(bucket, database, &id, &secret)...)).Run(); err != nil {
+		return nil, err
+	}
+	keys := &config.S3Credentials{AccessKeyID: strings.TrimSpace(id), SecretAccessKey: strings.TrimSpace(secret)}
+	if keys.AccessKeyID == "" {
+		return nil, nil
+	}
+	failure.AddSecret(keys.AccessKeyID)
+	failure.AddSecret(keys.SecretAccessKey)
+	return keys, nil
+}
+
+func bucketKeysQuestions(bucket, database string, id, secret *string) []huh.Field {
+	return []huh.Field{
+		huh.NewInput().
+			Title("Access key ID to read " + bucket).
+			Description("The keys in secrets.yaml can't read this bucket, which has\n" +
+				database + "'s backups. A read-only key is enough.\n" +
+				"Leave it empty to go on without them.").
+			Value(id),
+		huh.NewInput().
+			Title("Its secret access key").
+			EchoMode(huh.EchoModePassword).
+			Value(secret).
+			Validate(func(typed string) error {
+				if strings.TrimSpace(*id) != "" && strings.TrimSpace(typed) == "" {
+					return errors.New("enter the secret access key that goes with it")
+				}
+				return nil
+			}),
+	}
+}
+
+// addAppInventories reads the backups of the apps' databases. The ones that can't be read move to
+// the databases that aren't restored.
+func (f *clusterFolder) addAppInventories(
+	ctx context.Context, inventories []databaseInventory, canAsk bool,
+) ([]databaseInventory, error) {
+	found, unread, err := readAppInventories(ctx, f.data.databases, canAsk)
+	if err != nil {
+		return nil, err
+	}
+	f.data.unrestored = append(f.data.unrestored, unread...)
+	return append(inventories, found...), nil
+}

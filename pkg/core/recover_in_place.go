@@ -37,10 +37,10 @@ var (
 	connectToRunningClusterFn = connectToRunningCluster
 	readUnfinishedPlanFn      = readUnfinishedPlan
 	readDatabaseInventoryFn   = func(ctx context.Context, database backedUpDatabase, revision int) (databaseInventory, error) {
-		return readDatabaseInventory(ctx, databaseBucketClient(), database, revision)
+		return readDatabaseInventory(ctx, databaseBucketClient(database), database, revision)
 	}
-	backupFolderEmptyFn = func(ctx context.Context, instance string, revision int) (bool, error) {
-		return backupFolderEmpty(ctx, databaseBucketClient(), instance, revision)
+	backupFolderEmptyFn = func(ctx context.Context, database backedUpDatabase, revision int) (bool, error) {
+		return backupFolderEmpty(ctx, databaseBucketClient(database), database, revision)
 	}
 	createBaseBackupFn = createCNPGBackup
 )
@@ -230,6 +230,12 @@ func unfinishedPlanIn(repo *goGit.Repository, file string, kind recoverKind) (*r
 		return nil, fmt.Errorf("%s is for the cluster %s", file, plan.Cluster)
 	}
 	for i, restore := range plan.Databases {
+		if restore.App != nil {
+			plan.Databases[i].database = backedUpDatabase{
+				instance: restore.Instance, namespace: restore.App.Namespace, appDatabase: *restore.App,
+			}
+			continue
+		}
 		index := slices.IndexFunc(backedUpDatabases(), func(d backedUpDatabase) bool { return d.instance == restore.Instance })
 		if index < 0 {
 			return nil, fmt.Errorf("%s restores %s, a database general.yaml sets up no backups for", file, restore.Instance)
@@ -396,7 +402,7 @@ func pickDatabaseInPlace(ctx context.Context, clusterClient client.Client, datab
 	}
 
 	restore.OldRevision = revision
-	restore.NewRevision, err = nextEmptyRevision(ctx, database.instance, max(revision, runningRevision))
+	restore.NewRevision, err = nextEmptyRevision(ctx, database, max(revision, runningRevision))
 	if err != nil {
 		return databaseRestore{}, false, err
 	}
@@ -420,9 +426,9 @@ const maxRevisionsTried = 100
 
 // nextEmptyRevision is the first empty backup folder after a revision. An earlier restore may have
 // written to the very next one.
-func nextEmptyRevision(ctx context.Context, instance string, after int) (int, error) {
+func nextEmptyRevision(ctx context.Context, database backedUpDatabase, after int) (int, error) {
 	for revision := after + 1; revision <= after+maxRevisionsTried; revision++ {
-		empty, err := backupFolderEmptyFn(ctx, instance, revision)
+		empty, err := backupFolderEmptyFn(ctx, database, revision)
 		if err != nil {
 			return 0, err
 		}
@@ -430,7 +436,7 @@ func nextEmptyRevision(ctx context.Context, instance string, after int) (int, er
 			return revision, nil
 		}
 	}
-	return 0, fmt.Errorf("found no empty backup folder for %s after revision-%d", instance, after)
+	return 0, fmt.Errorf("found no empty backup folder for %s after revision-%d", database.instance, after)
 }
 
 // askInPlaceRestore is the per-database screen: the restore points, after leaving it as it is.
@@ -737,7 +743,7 @@ func restoreStoppedReport(failed databaseRestore, state databaseState, err error
 		fmt.Fprintf(report, "Didn't restore the %s database: %s.\n  It wasn't deleted, and still runs.", instance, err)
 	case databaseDeleting:
 		fmt.Fprintf(report, "The %s database isn't restored: %s.\n  %s is down: its old database is deleted, or being deleted. "+
-			"Its backups are untouched, in %s.", instance, err, app, backupFolder(instance, failed.OldRevision))
+			"Its backups are untouched, in %s.", instance, err, app, failed.database.backupFolder(failed.OldRevision))
 	case databaseBack:
 		fmt.Fprintf(report, "The %s database is restored, but its app isn't running on it yet: %s.", instance, err)
 	}

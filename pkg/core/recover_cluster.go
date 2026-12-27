@@ -53,7 +53,7 @@ var (
 	bootstrapClusterFn            = BootstrapCluster
 	restoreDisksFn                = kubernetes.RestoreDisks
 	takeDatabaseInventoryFn       = func(ctx context.Context) ([]databaseInventory, error) {
-		return takeDatabaseInventory(ctx, databaseBucketClient())
+		return takeDatabaseInventory(ctx, databaseBucketClient(backedUpDatabase{}))
 	}
 	stdinIsTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 )
@@ -112,9 +112,7 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 		return
 	}
 
-	var unfinished *recoveryPlan
-	var refusal string
-	progress.While(os.Stderr, lookingForUnfinished, func() { unfinished, refusal = unfinishedRebuild(ctx) })
+	unfinished, refusal := unfinishedRebuild(ctx, !args.Yes && stdinIsTerminal())
 	if refusal != "" {
 		stop(ctx, refusal)
 		return
@@ -180,6 +178,11 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 			err := commitToKubeAidConfigFn(ctx, args.SkipPRWorkflow, "back to normal after the recovery", run.finish())
 			assert.AssertErrNil(ctx, err, "Failed committing kubeaid-config back to normal")
 		}
+		bootstrapArgs.AfterAppSync = func(ctx context.Context, clusterClient client.Client) {
+			if instance, err := run.waitForAppDatabases(ctx, clusterClient); err != nil {
+				stop(ctx, run.stoppedRebuildReport(instance, err))
+			}
+		}
 		bootstrapArgs.WaitForDatabase = func(ctx context.Context, clusterClient client.Client, instance string) (bool, error) {
 			back, err := run.afterAppSync(ctx, clusterClient, instance)
 			if err != nil {
@@ -236,6 +239,17 @@ func planRecovery(
 	progress.While(os.Stderr, readingClusterFolder, func() { folder, err = readClusterFolderFn(ctx) })
 	if err != nil {
 		return recoveryPlan{}, recoveryScope{}, "Couldn't read the cluster's folder in kubeaid-config: " + err.Error() + ". Nothing was changed."
+	}
+
+	if unfinished == nil {
+		inventories, err = folder.addAppInventories(ctx, inventories, !args.Yes)
+	}
+	if errors.Is(err, huh.ErrUserAborted) {
+		exitCancelledFn()
+		return recoveryPlan{}, recoveryScope{}, cancelledUnchanged
+	}
+	if err != nil {
+		return recoveryPlan{}, recoveryScope{}, "Couldn't read the apps' database backups: " + err.Error() + ". Nothing was changed."
 	}
 
 	secrets, refusal := checkBackups(args, folder, keyBackups, inventories, unfinished != nil)

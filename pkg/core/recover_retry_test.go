@@ -160,7 +160,7 @@ func TestFailedRestoreLeftWithoutTheBucket(t *testing.T) {
 		readDatabaseInventoryFn = func(context.Context, backedUpDatabase, int) (databaseInventory, error) {
 			return databaseInventory{}, errors.New("access denied")
 		}
-		backupFolderEmptyFn = func(context.Context, string, int) (bool, error) { return false, errors.New("access denied") }
+		backupFolderEmptyFn = func(context.Context, backedUpDatabase, int) (bool, error) { return false, errors.New("access denied") }
 	}, tryAgain, anotherPoint, leaveForNow)
 
 	assert.Contains(t, w.run(t, RecoverClusterArgs{}), "Not every database is back")
@@ -182,7 +182,7 @@ func TestFinishKeepsWhatWasLeft(t *testing.T) {
 	useRecoveryConfig(t, constants.OldestDatabaseRecoveryKubeAidVersion)
 	savedEmpty := backupFolderEmptyFn
 	t.Cleanup(func() { backupFolderEmptyFn = savedEmpty })
-	backupFolderEmptyFn = func(context.Context, string, int) (bool, error) { return true, nil }
+	backupFolderEmptyFn = func(context.Context, backedUpDatabase, int) (bool, error) { return true, nil }
 	_, clusterDir, workTree := initClusterFolder(t)
 
 	plan := *unfinishedKeycloak()
