@@ -14,6 +14,7 @@ import (
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
 	"github.com/Obmondo/clusteraid/pkg/globals"
+	"github.com/Obmondo/clusteraid/pkg/utils/kubernetes"
 )
 
 // reportedRun is a rebuild that restored both databases, on a VPN cluster with its own Keycloak.
@@ -102,10 +103,25 @@ func TestRebuildReport(t *testing.T) {
 		scope, _ := reportedRun(t)
 		config.ParsedGeneralConfig.Cluster.Type = constants.ClusterTypeWorkload
 		scope.volumes = true
+		scope.disks.Taken = time.Date(2026, 12, 26, 3, 0, 0, 0, time.UTC)
 		got := rendered(t, rebuildReport(scope, &databaseRestores{}, time.Hour, ""))
-		assert.Contains(t, got, "Other disks  ✓ from the newest Velero backup")
+		assert.Contains(t, got, "Other disks  ✓ from the Velero backup of 26 Dec 03:00 UTC")
 		assert.Contains(t, got, "MariaDB: only what the Velero backup holds")
+		assert.Contains(t, got, "MongoDB: it has no backup of its own", "Velero skips its disk")
 		assert.Contains(t, got, "export KUBECONFIG=")
+	})
+
+	t.Run("what didn't come back of the disks", func(t *testing.T) {
+		scope, run := reportedRun(t)
+		scope.volumes = true
+		assert.Contains(t, rendered(t, rebuildReport(scope, run, time.Hour, "")), "no backup, so they started empty",
+			"Velero had none")
+
+		scope.disks = kubernetes.RestoredDisks{Taken: time.Now(), Incomplete: true, FileBackups: 2}
+		got := rendered(t, rebuildReport(scope, run, time.Hour, ""))
+		assert.Contains(t, got, "some are missing")
+		assert.Contains(t, got, "2 disks copied file by file")
+		assert.NotContains(t, got, "✓ from the Velero")
 	})
 }
 

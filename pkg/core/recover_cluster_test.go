@@ -329,7 +329,6 @@ func TestRecoverClusterCommitsAroundTheRebuild(t *testing.T) {
 	assert.Empty(t, report)
 	require.Len(t, *bootstraps, 1)
 	assert.Equal(t, []string{"recovery settings"}, *commits, "commit 1 comes before the rebuild")
-	assert.Nil(t, (*bootstraps)[0].BeforeAppSync, "Hetzner has no Velero volumes to restore")
 	assert.Equal(t, 3, config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups.Revisions[constants.PostgresInstanceKeycloak])
 
 	require.NotNil(t, (*bootstraps)[0].AfterAppsUp)

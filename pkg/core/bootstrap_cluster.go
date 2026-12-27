@@ -38,8 +38,8 @@ type BootstrapClusterArgs struct {
 	*CreateDevEnvArgs
 	SkipClusterctlMove bool
 
-	// A recovery's own steps. BeforeAppSync restores what must be back before any app starts,
-	// such as the volumes. AfterAppsUp runs once the apps serve again, while the cluster's API
+	// A recovery's own steps. BeforeAppSync gets the network and storage ready, and restores
+	// what must be back before any app starts, such as the volumes. AfterAppsUp runs once the apps serve again, while the cluster's API
 	// is still reachable from this machine.
 	BeforeAppSync func(ctx context.Context, clusterClient client.Client)
 	AfterAppsUp   func(ctx context.Context)
@@ -158,7 +158,7 @@ func BootstrapCluster(ctx context.Context, args BootstrapClusterArgs) {
 	}
 
 	if args.BeforeAppSync != nil {
-		bar.Describe("Restoring the volumes")
+		bar.Describe("Getting ready to restore")
 		args.BeforeAppSync(ctx, mainClusterClient)
 	}
 
@@ -413,7 +413,7 @@ func bootstrapStepCount(args BootstrapClusterArgs) int {
 		steps++ // Setting up disaster recovery.
 	}
 	if args.BeforeAppSync != nil {
-		steps++ // Restoring the volumes.
+		steps++ // Getting ready to restore.
 	}
 
 	steps++ // Syncing ArgoCD applications.

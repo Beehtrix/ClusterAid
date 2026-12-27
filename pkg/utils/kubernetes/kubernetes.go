@@ -21,6 +21,7 @@ import (
 	coreV1 "k8s.io/api/core/v1"
 	discoveryV1 "k8s.io/api/discovery/v1"
 	policyV1 "k8s.io/api/policy/v1"
+	storageV1 "k8s.io/api/storage/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	k8sAPIErrors "k8s.io/apimachinery/pkg/api/errors"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -80,6 +81,7 @@ func CreateKubernetesClient(ctx context.Context, kubeconfigPath string) (client.
 		{"Policy v1", policyV1.AddToScheme},
 		{"Admission Registration v1", admissionregistrationV1.AddToScheme},
 		{"Discovery v1", discoveryV1.AddToScheme},
+		{"Storage v1", storageV1.AddToScheme},
 		{"Coordination v1", coordinationV1.AddToScheme},
 		{"API Extensions v1", apiextensionsv1.AddToScheme},
 		{"ClusterAPI v1beta1", clusterAPIV1Beta1.AddToScheme},

@@ -109,11 +109,7 @@ func rebuildReport(
 	for _, database := range scope.unrestored {
 		report.notRestored = append(report.notRestored, scopeRow{database.name, database.reportText(scope.volumes)})
 	}
-	if scope.volumes {
-		report.rows = append(report.rows, scopeRow{"Other disks", "✓ from the newest Velero backup"})
-	} else {
-		report.notRestored = append(report.notRestored, scopeRow{"Other disks", "no backup, so they started empty"})
-	}
+	report.addDisks(scope)
 
 	if len(run.left) > 0 {
 		report.steps = append(run.restoreLeftSteps(), ui.Step{
@@ -126,6 +122,26 @@ func rebuildReport(
 	report.steps = append(scope.secrets.sealAgainStep(), run.useClusterSteps(keycloakAdminPassword)...)
 	report.steps = append(report.steps, checkNewBackupsStep())
 	return report
+}
+
+// addDisks says what came back of the disks that aren't a restored database's.
+func (r *recoveryReport) addDisks(scope recoveryScope) {
+	disks := scope.disks
+	if !scope.volumes || disks.Taken.IsZero() {
+		r.notRestored = append(r.notRestored, scopeRow{"Other disks", "no backup, so they started empty"})
+		return
+	}
+
+	from := "from the Velero backup of " + shortTime(disks.Taken) + " UTC"
+	if disks.Incomplete {
+		r.notRestored = append(r.notRestored, scopeRow{"Other disks", "some are missing: the restore " + from + " had errors"})
+	} else {
+		r.rows = append(r.rows, scopeRow{"Other disks", "✓ " + from})
+	}
+	if disks.FileBackups > 0 {
+		r.notRestored = append(r.notRestored, scopeRow{"File backups", pluralize(disks.FileBackups, "disk") +
+			" copied file by file: recover can't restore those yet"})
+	}
 }
 
 // inPlaceReport is for databases restored on a running cluster. backupProblems says why a restored
@@ -217,9 +233,13 @@ func (c secretsCheck) sealAgainStep() []ui.Step {
 	return []ui.Step{{Text: "Seal " + c.closedNames() + " again. What needs it doesn't work until then."}}
 }
 
+// onVeleroDisk reports whether Velero backs up the database's disk. KubeAid has it skip the disks of
+// Postgres and MongoDB.
+func (d unrestoredDatabase) onVeleroDisk() bool { return d.engine == engineMariaDB }
+
 func (d unrestoredDatabase) reportText(volumes bool) string {
 	switch {
-	case volumes:
+	case volumes && d.onVeleroDisk():
 		return d.engine + ": only what the Velero backup holds"
 	case d.backedUp:
 		return d.engine + ": recover can't restore it yet"
