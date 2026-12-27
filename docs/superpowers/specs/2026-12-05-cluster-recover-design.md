@@ -1,10 +1,22 @@
 # `clusteraid cluster recover`: design
 
-Status: the steps (sections 0–10 and the other kinds) were locked on 2026-12-05, and so were database restores (through the PR) and the backups bootstrap turns on. The remaining questions were answered on 2026-12-07. On 2026-12-15 etcd snapshot backups moved to a peer (TODO below), and the four decisions from the design review were answered. Nothing is built yet; the bugs the review found were all fixed and merged by 2026-12-16. On 2026-12-17 the drill safeguards and a KubeAid version check were added. The CLI is now ClusterAid (command `clusteraid`; it was kubeaid-cli), and this doc uses the new names. All names and addresses below are examples.
+Status, 2026-12-27: partly built, and tested only against stand-ins, never on a real cluster. The decisions below carry the dates they were made on. All names and addresses are examples.
+
+| Part | State |
+|---|---|
+| Disaster recovery | Built for AWS, Azure and Hetzner cloud. Not for EKS, AKS, or Hetzner bare metal and hybrid. |
+| Restore in place | Built for Keycloak's and NetBird's Postgres. |
+| Drill | Built for Hetzner cloud. |
+| Control plane lost | Not built: it waits for the etcd snapshot backups (TODO below). |
+| Postgres, point in time | Built for Keycloak and NetBird. Other apps' Postgres is listed, not restored. |
+| Postgres dumps, MongoDB, MariaDB | Not built. Recover lists these databases as not restored. |
+| MariaDB, point in time | A peer is working on it for KubeAid (TODO below). |
+| Volumes | The newest Velero backup is restored on AWS and Azure. Choosing a backup or namespaces isn't built. |
+| Recovery lock | Not built. |
 
 ## Why
 
-No KubeAid cluster has been fully recovered from its backups yet. `cluster recover` works only on AWS and Azure today: it rebuilds the cluster and restores the newest Velero backup through the API. On every other provider it stops with a message that it supports only AWS and Azure. Recovery has to work on every provider where we run the control plane. It has to restore each database the way that database is backed up. And git has to stay the only record of what runs. Today's backups have gaps too: the CLI never turns on the sealed-secrets key backup, so a cluster has one only if someone turned it on by hand.
+No KubeAid cluster has been fully recovered from its backups yet. When this design was written, `cluster recover` worked only on AWS and Azure, where it rebuilt the cluster and restored the newest Velero backup through the API. Recovery has to work on every provider where we run the control plane. It has to restore each database the way that database is backed up. And git has to stay the only record of what runs. The backups had gaps too: the CLI never turned on the sealed-secrets key backup, so a cluster had one only if someone turned it on by hand.
 
 ## Goals
 
@@ -20,7 +32,7 @@ No KubeAid cluster has been fully recovered from its backups yet. `cluster recov
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../images/cluster-recover-flow-dark.svg">
-  <img alt="Design, nothing built yet: clusteraid cluster recover, a disaster recovery end to end. On the operator's machine, clusteraid reads general.yaml and secrets.yaml, checks the cluster, and the operator picks a kind. The CLI reads the SealedSecrets in kubeaid-config in git, reads the daily key backups from the demo-sealed-secrets bucket into memory, and lists restore points in the demo-backups bucket: velero for volume data, cnpg revision folders for point-in-time Postgres backups, and cnpg logical_backups for dumps. Through the provider API it checks that the old servers are off, and powers off any that still run. It pushes commit 1, the recovery settings, as a pull request the operator merges. It starts a k3d management cluster where Cluster API builds the cluster, puts the sealed-secrets keys in before the controller starts, and runs clusterctl move. In the rebuilt demo-cluster, Argo CD pulls kubeaid-config and is the only thing that creates what runs, in bootstrap's order, each step waiting for Healthy, with the Velero volume restore before the first app with volumes, and each database restored by CloudNativePG from barman or from a dump before the rest of its app. Velero and CloudNativePG read the backups bucket. The CLI's only direct writes to the cluster are the keys, and deleting the databases and volumes the operator picked. Commit 2 then goes back to normal, the CLI reports, and it asks before deleting what the run left on this machine." src="../../images/cluster-recover-flow.svg">
+  <img alt="Design, partly built: clusteraid cluster recover, a disaster recovery end to end. On the operator's machine, clusteraid reads general.yaml and secrets.yaml, checks the cluster, and the operator picks a kind. The CLI reads the SealedSecrets in kubeaid-config in git, reads the daily key backups from the demo-sealed-secrets bucket into memory, and lists restore points in the demo-backups bucket: velero for volume data, cnpg revision folders for point-in-time Postgres backups, and cnpg logical_backups for dumps. Through the provider API it checks that the old servers are off, and powers off any that still run. It pushes commit 1, the recovery settings, as a pull request the operator merges. It starts a k3d management cluster where Cluster API builds the cluster, puts the sealed-secrets keys in before the controller starts, and runs clusterctl move. In the rebuilt demo-cluster, Argo CD pulls kubeaid-config and is the only thing that creates what runs, in bootstrap's order, each step waiting for Healthy, with the Velero volume restore before the first app with volumes, and each database restored by CloudNativePG from barman or from a dump before the rest of its app. Velero and CloudNativePG read the backups bucket. The CLI's only direct writes to the cluster are the keys, and deleting the databases and volumes the operator picked. Commit 2 then goes back to normal, the CLI reports, and it asks before deleting what the run left on this machine." src="../../images/cluster-recover-flow.svg">
 </picture>
 
 ## Non-goals
@@ -51,7 +63,7 @@ No KubeAid cluster has been fully recovered from its backups yet. `cluster recov
 | Buckets | Any S3 store. Two buckets, each with its own keys: the backups bucket (Velero and the CLI's own databases) and the sealed-secrets bucket. |
 | Reaching the buckets | The CLI assumes the operator's machine and the new cluster can reach every bucket and kubeaid-config. Making that true (a public address, NetBird) is set up outside the CLI (2026-12-05). |
 | Volumes | Velero restores PVC data, never database volumes, with its data mover on every provider; bootstrap turns it on. hcloud volumes can't be snapshotted (to confirm), so v1 doesn't restore them and they start empty (2026-12-07). |
-| Databases | Picked per database. Postgres (CNPG) offers point in time or a dump. MongoDB offers its dumps (kubeaid-addons backs it up with mongodump). MariaDB and MySQL offer dumps once KubeAid templates them. |
+| Databases | Picked per database. Postgres (CNPG) offers point in time or a dump. MongoDB offers its dumps (kubeaid-addons backs it up with mongodump). MariaDB offers its dumps, which kubeaid-addons takes, and point in time once KubeAid has it (TODO below). MySQL offers dumps once KubeAid templates it. |
 | Readiness | CNI and CSI (Rook Ceph included) must be Healthy before any restore. |
 | App order | Recovery syncs the apps in bootstrap's own order, gates included, and adds two steps to it: the volume restore before the first app with volumes, and each restored database before the rest of its app. No second list of waves (2026-12-23). See section 9. |
 | Sync after recovery | Apps stay on manual sync, as after bootstrap: only `secrets` syncs on its own. Commit 1 turns no automatic sync off, and commit 2 turns none back on. The report ends by saying so: from then on the operator syncs apps, as after bootstrap (2026-12-23). |
@@ -540,7 +552,7 @@ Picked on 2026-12-05: through the PR, with the rules in sections 3, 5 and 9b. Th
 
 - To test on the PR route: CNPG must accept Argo CD writing the normal spec back onto a restored database (commit 2). If it refuses to drop `bootstrap.recovery`, commit 2 leaves that block in place for the restored database and changes only the backup settings: CNPG reads `bootstrap` only when it creates a database, so the leftover block does nothing, and the next restore replaces it.
 - MongoDB dumps need no folder bump.
-- KubeAid doesn't template MariaDB or MySQL today; they take the PR route too once it does.
+- MariaDB takes the PR route too, now that kubeaid-addons templates it. MySQL does once KubeAid templates it.
 
 ## Backups at bootstrap
 
@@ -645,12 +657,17 @@ Task numbers match the session task list.
   - the restore steps for "control plane lost", including a revision bump and restarts of the components that watch etcd;
   - care with the bucket's keys: a snapshot holds every Secret, the sealed-secrets keys included, so those keys need the same care as the sealed-secrets bucket's;
   - an alert when the newest snapshot gets too old, and a way for a drill to read back the newest snapshot, so drills prove the snapshots open too.
+- **MariaDB point-in-time recovery (2026-12-27).** A peer is working on it for KubeAid. To offer it, recover needs these from that work:
+  - where the base backups and binlogs are stored, in a folder per database and history, so a restored database never writes into the backups it came from;
+  - how to tell from the bucket which times can be restored, and whether a binlog is missing;
+  - values in kubeaid-addons for the restore: the source folder and the target time, so commit 1 can set them and commit 2 can take them out;
+  - an alert when the newest base backup or binlog gets too old.
 
 ## My calls (correct any)
 
 - Only the key backup job gets the sealed-secrets bucket's keys. With no encryption in v1, those keys are the only lock on the sealed-secrets keys.
 - Velero gets its own `velero/` folder in the backups bucket, because it rejects a store whose top level holds folders it doesn't know.
-- Point in time stays Postgres-only. For MongoDB, MariaDB and MySQL it would need continuous oplog or binlog archiving, a new backup system per engine.
+- Point in time starts with Postgres. MariaDB follows once KubeAid archives its binlogs (TODO above). For MongoDB and MySQL it would need continuous oplog or binlog archiving, a new backup system per engine.
 - Section 2 checks that each bucket answers, and stops at once if one doesn't. The volume step in section 9 repeats the check from inside the new cluster before restoring anything.
 - When a generated secret is missing, the operator can pick "make a new one" instead of pasting it. The screen says what breaks; for NetBird's datastore key, NetBird can't read its restored data.
 - The CLI keeps downloaded keys in memory and never writes them to a file, because an early exit skips any cleanup. The one copy on this machine is the k3d management cluster's etcd, from section 8 on; section 10 asks to delete it at the end of every run. The section 2 check proves the keys open the SealedSecrets without writing anything it opened, and once `secrets` has synced the CLI checks that every SealedSecret reports Synced.
