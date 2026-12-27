@@ -7,6 +7,9 @@ keeps running and isn't changed.
 It works for Hetzner cloud (hcloud) VPN clusters with database backups, on KubeAid 42.1.0 or newer. It needs a
 terminal to ask its questions on.
 
+It doesn't run on AWS or Azure yet. On AWS, the copy's servers would have the live cluster's IAM role, which can write
+to its backups. On Azure, making the copy would take away the live cluster's access to Azure.
+
 ## What the copy is
 
 | | |

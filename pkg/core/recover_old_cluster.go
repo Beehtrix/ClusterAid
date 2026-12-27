@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 
+	awsCloudProvider "github.com/Obmondo/clusteraid/pkg/cloud/aws"
 	"github.com/Obmondo/clusteraid/pkg/cloud/hetzner"
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
@@ -29,10 +30,21 @@ var runningClusterServersFn = func(ctx context.Context, cluster string) ([]strin
 // listedServers is how many servers a refusal names.
 const listedServers = 5
 
+// oldEKSClusterFn finds what's left of an EKS cluster. Tests replace it.
+var oldEKSClusterFn = awsCloudProvider.FindEKSCluster
+
+// oldClusterChecked is set where the provider says whether the old cluster runs.
+func oldClusterChecked() bool {
+	return globals.CloudProviderName == constants.CloudProviderHetzner || config.EKSEnabled()
+}
+
 // oldServersRefusal says why the rebuild can't start while servers of the old cluster run, or "".
-// It checks only on Hetzner.
+// It checks only on Hetzner cloud and EKS: the rebuild itself stops bare-metal servers.
 func oldServersRefusal(ctx context.Context) string {
-	if globals.CloudProviderName != constants.CloudProviderHetzner {
+	if config.EKSEnabled() {
+		return oldEKSRefusal(ctx)
+	}
+	if globals.CloudProviderName != constants.CloudProviderHetzner || config.ControlPlaneInHetznerBareMetal() {
 		return ""
 	}
 	cluster := config.ParsedGeneralConfig.Cluster.Name
@@ -44,15 +56,42 @@ func oldServersRefusal(ctx context.Context) string {
 		return ""
 	}
 
-	names := running
-	if len(names) > listedServers {
-		names = append(names[:listedServers:listedServers], fmt.Sprintf("and %d more", len(running)-listedServers))
-	}
 	return fmt.Sprintf("%s still has %s running on Hetzner: %s. The old and the new cluster would write to the same "+
 		"buckets and spoil the backups. Nothing was changed. If the old cluster is gone for good, power them off in the "+
 		"Hetzner console, then run recover again. If an earlier recovery made them, delete them there instead. To restore "+
 		"databases on the running cluster, use --%s %s.",
-		cluster, pluralize(len(running), "server"), strings.Join(names, ", "), constants.FlagNameKind, recoverKindRestoreInPlace)
+		cluster, pluralize(len(running), "server"), firstServers(running), constants.FlagNameKind, recoverKindRestoreInPlace)
+}
+
+// oldEKSRefusal is oldServersRefusal on EKS. An EKS control plane can't be switched off, and its name
+// is taken until it's deleted.
+func oldEKSRefusal(ctx context.Context) string {
+	cluster := config.ParsedGeneralConfig.Cluster.Name
+	left, err := oldEKSClusterFn(ctx, cluster)
+	if err != nil {
+		return "Couldn't check on AWS that the old cluster is gone: " + err.Error() + ". Nothing was changed."
+	}
+
+	const spoil = "The old and the new cluster would write to the same buckets and spoil the backups. Nothing was changed. "
+	inPlace := fmt.Sprintf(" To restore databases on the running cluster, use --%s %s.", constants.FlagNameKind, recoverKindRestoreInPlace)
+	if left.ControlPlane != "" {
+		return fmt.Sprintf("The EKS cluster %s still exists (%s). %sIf it's broken for good, delete it and its EC2 servers "+
+			"in the AWS console, wait until they're gone, then run recover again.%s", cluster, left.ControlPlane, spoil, inPlace)
+	}
+	if len(left.Workers) > 0 {
+		return fmt.Sprintf("The EKS cluster %s is gone, but it still has %s running on EC2: %s. Their pods go on without a "+
+			"control plane. %sTerminate them in the AWS console, then run recover again.",
+			cluster, pluralize(len(left.Workers), "server"), firstServers(left.Workers), spoil)
+	}
+	return ""
+}
+
+// firstServers names the first few servers, and counts the rest.
+func firstServers(names []string) string {
+	if len(names) > listedServers {
+		names = append(names[:listedServers:listedServers], fmt.Sprintf("and %d more", len(names)-listedServers))
+	}
+	return strings.Join(names, ", ")
 }
 
 // unfinishedRebuild returns the plan of a rebuild that stopped after its recovery settings were

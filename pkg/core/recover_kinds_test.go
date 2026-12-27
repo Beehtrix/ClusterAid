@@ -145,13 +145,20 @@ func TestChooseRecoverKind(t *testing.T) {
 	})
 }
 
-// Managed control planes can restore databases in place, but not be rebuilt.
+// Both can restore databases in place. EKS can be rebuilt too, but AKS has no backups to rebuild from.
 func TestRecoverKindsOnManagedControlPlanes(t *testing.T) {
 	setUpDatabaseRecoverTest(t, constants.OldestDatabaseRecoveryKubeAidVersion)
 	globals.CloudProviderName = constants.CloudProviderAWS
 	config.ParsedGeneralConfig.Cloud.AWS = &config.AWSConfig{EKS: true}
 
-	assert.Contains(t, recoverRefusal(), "EKS")
+	assert.Empty(t, recoverRefusal())
+	assert.Empty(t, restoreInPlaceRefusal())
+
+	globals.CloudProviderName = constants.CloudProviderAzure
+	config.ParsedGeneralConfig.Cloud.AWS = nil
+	config.ParsedGeneralConfig.Cloud.Azure = &config.AzureConfig{AKS: true}
+	assert.Contains(t, recoverRefusal(), "can't set them up on AKS yet")
+	assert.Contains(t, recoverRefusal(), "Nothing was changed")
 	assert.Empty(t, restoreInPlaceRefusal())
 }
 

@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	awsCloudProvider "github.com/Obmondo/clusteraid/pkg/cloud/aws"
+	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
 	"github.com/Obmondo/clusteraid/pkg/globals"
 	"github.com/Obmondo/clusteraid/pkg/utils/kubernetes"
@@ -60,6 +62,46 @@ func TestRecoverClusterStopsWhileTheOldServersRun(t *testing.T) {
 		runningClusterServersFn = func(context.Context, string) ([]string, error) { return []string{"a"}, nil }
 		assert.Empty(t, oldServersRefusal(context.Background()))
 	})
+}
+
+func TestRecoverClusterStopsWhileTheOldEKSClusterExists(t *testing.T) {
+	testCases := []struct {
+		name string
+		left awsCloudProvider.EKSLeft
+		err  error
+		want []string
+	}{
+		{
+			"the control plane",
+			awsCloudProvider.EKSLeft{ControlPlane: "ACTIVE", Workers: []string{"i-1"}},
+			nil,
+			[]string{"still exists (ACTIVE)", "delete it and its EC2 servers", "Nothing was changed", "--kind restore-in-place"},
+		},
+		{"only workers", awsCloudProvider.EKSLeft{Workers: []string{"i-1", "i-2"}}, nil, []string{"still has 2 servers running on EC2", "i-1, i-2"}},
+		{"AWS doesn't answer", awsCloudProvider.EKSLeft{}, errors.New("timed out"), []string{"timed out. Nothing was changed."}},
+		{"gone", awsCloudProvider.EKSLeft{}, nil, nil},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			messages, bootstraps := setUpRecoverTest(t, constants.CloudProviderAWS)
+			withDisasterRecovery(constants.OldestDatabaseRecoveryKubeAidVersion)
+			config.ParsedGeneralConfig.Cloud.AWS = &config.AWSConfig{EKS: true}
+			t.Cleanup(func() { config.ParsedGeneralConfig.Cloud.AWS = nil })
+			oldEKSClusterFn = func(context.Context, string) (awsCloudProvider.EKSLeft, error) { return testCase.left, testCase.err }
+
+			report := rebuildWithYes(t, messages)
+
+			for _, want := range testCase.want {
+				assert.Contains(t, report, want)
+			}
+			if testCase.want == nil {
+				assert.Empty(t, report)
+				assert.Len(t, *bootstraps, 1)
+				return
+			}
+			assert.Empty(t, *bootstraps)
+		})
+	}
 }
 
 // A rerun after the recovery settings were merged finds the new servers, and the databases' backups

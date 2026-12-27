@@ -236,7 +236,7 @@ provider: it finds each app's Postgres and its backups in kubeaid-config. It isn
 | Provider | Bootstrap | Upgrade | Recover | Delete |
 |---|---|---|---|---|
 | AWS | Yes | Yes | Yes | Yes |
-| AWS EKS (managed) | Yes | GitOps¹ | No² | Yes |
+| AWS EKS (managed) | Yes | GitOps¹ | WIP | Yes |
 | Azure | Yes | Yes | Yes | Yes |
 | Azure AKS (managed) | Yes | GitOps¹ | No² | Yes |
 | Hetzner Cloud | Yes | WIP | WIP | Yes |
@@ -252,8 +252,7 @@ WIP: in progress, not ready for general use yet.
 `kubeaid-config` repository instead, and CAPA or CAPZ upgrades the control plane and rolls the node groups or
 agent pools.
 
-² `cluster recover` can't rebuild clusters with managed control planes yet. Bootstrap again and restore from the
-Velero backup by hand.
+² An AKS cluster has no backups to rebuild from: ClusterAid can't set them up there yet.
 
 ³ With `cluster delete management`, because for the local provider the K3D cluster is the cluster.
 

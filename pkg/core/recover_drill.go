@@ -169,6 +169,9 @@ func drillRefusal() string {
 }
 
 func drillClusterRefusal() string {
+	if refusal := drillProviderRefusal(); refusal != "" {
+		return refusal
+	}
 	if globals.CloudProviderName != constants.CloudProviderHetzner || hetznerMode() != constants.HetznerModeHCloud {
 		provider := globals.CloudProviderName
 		if provider == constants.CloudProviderHetzner {

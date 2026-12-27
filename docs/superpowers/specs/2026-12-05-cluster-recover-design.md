@@ -4,9 +4,9 @@ Status, 2026-12-27: partly built, and tested only against stand-ins, never on a 
 
 | Part | State |
 |---|---|
-| Disaster recovery | Built for AWS, Azure and Hetzner cloud. Not for EKS, AKS, or Hetzner bare metal and hybrid. |
+| Disaster recovery | Built for AWS, EKS, Azure and Hetzner (cloud, bare metal and hybrid). Bare metal, hybrid and EKS haven't run against real servers yet. Not for AKS: ClusterAid can't set up its backups yet. |
 | Restore in place | Built for every Postgres a rebuild can restore. |
-| Drill | Built for Hetzner cloud. |
+| Drill | Built for Hetzner cloud. Refused on AWS and Azure until KubeAid changes (TODO below). |
 | Control plane lost | Not built: it waits for the etcd snapshot backups (TODO below). |
 | Postgres, point in time | A rebuild and a restore in place restore every app's Postgres whose chart takes kubeaid-addons' restore settings. Drills know only Keycloak's and NetBird's. |
 | Other data | See "What a rebuild doesn't restore yet" below. |
@@ -99,7 +99,7 @@ No KubeAid cluster has been fully recovered from its backups yet. When this desi
 | Leftovers | The k3d management cluster holds the production sealed-secrets keys once they go in. At the end of every run, finished or not, the CLI lists what's left on this machine and asks before deleting it (2026-12-23). See section 10. |
 | etcd snapshots | A peer is building the etcd snapshot backups (2026-12-15). For now they're gzipped, not encrypted, and protected only by their bucket's access key and secret. "Control plane lost" reads them from wherever that work puts them (TODO below). |
 | Drills | Only the restore steps run (network, secrets, storage, volumes, and each app's database objects); apps stay off. The copy uses its own API address (the new load balancer's IP, no DNS) and its own NetBird registration, with no Obmondo agent, external-dns or alerts. Bare-metal clusters drill on Hetzner cloud servers, which proves the data restores but not the bare-metal rebuild (2026-12-07). Automatic sync is off in the copy and the CLI syncs each step itself; cert-manager in the copy uses self-signed issuers; cleanup deletes the throwaway branch too (2026-12-17). |
-| Replacement servers | Disaster recovery on bare metal supports new servers. The operator puts them and the failover IP in `general.yaml`, and commit 1 updates only those entries in values-capi-cluster, values-rook-ceph and values-kubelet-csr-approver with yq. Same provider and location only in v1 (2026-12-07). |
+| Replacement servers | Disaster recovery on bare metal supports new servers. The operator puts them and the failover IP in `general.yaml`, and commit 1 updates only those entries in values-capi-cluster, values-kubelet-csr-approver, values-cilium, values-hetzner-robot and the copy of `general.yaml` with yq (values-rook-ceph names no servers). Same provider and location only in v1 (2026-12-07). |
 | Databases in scope | v1 restores the databases kubeaid-addons sets up. Others (an app's own Postgres, Zalando clusters) are listed as "not handled", and their apps wait until the operator picks "start empty" or restores them by hand (2026-12-07). |
 | AWS and Azure | AWS moves to the same S3-with-keys setup as every provider, trading IAM roles for fixed keys; bucket names in `cloud.disasterRecovery` carry over. Azure keeps Blob storage in v1 (2026-12-07). Each key is scoped to its own bucket: an IAM user whose policy allows only that bucket, so a leaked key reaches nothing else. That's the price of one setup on every provider, and of the read-only keys drills depend on, which IAM roles would make awkward (2026-12-23). |
 | Restore in place | Databases only in v1; volumes later (2026-12-07). |
@@ -352,6 +352,17 @@ The check finds nodes by the cluster's names, and the rebuild gives the new node
 - **Only nodes created before the plan.** `recovery-plan.yaml` records when it was written. The box lists only nodes created before that, so a first run that stops halfway can't power off what it built.
 - **Server ID and creation time on every row.** Whoever types the cluster name can see that a node created ten minutes ago isn't an old one.
 - **"Up" is about the server, not Kubernetes.** A node whose server runs while its Kubernetes is down still counts: it can come back and sync commit 1.
+
+Bare metal and hybrid do it differently, because the rebuild installs over the old servers:
+
+- **Look first, change later.** Before the plan, the CLI looks up every server of `general.yaml` and `kubeaid-config` in Hetzner Robot. The plan names each server whose disks are wiped.
+- **Rescue is off.** Once the cluster name is typed, every old server is restarted into the rescue system, also one that runs. Only when all of them are there are the disks wiped, and only then comes commit 1. A server that doesn't get there stops the run with no disk wiped.
+- **Never without a question.** `--yes` refuses, and so does a run while the old cluster still answers.
+- **Every disk, every partition.** An old ZFS pool or Ceph disk would show up again in the new partitions. The CLI wipes over SSH and not with `wipeDisks: true` in git, which could erase the disks again in a later upgrade.
+- **Replaced servers** are restarted into the rescue system too, and keep their disks. The plan says to cancel or wipe them.
+- **The plan file always goes into commit 1**, also without databases: it tells a rerun that the servers were dealt with.
+
+An EKS control plane can't be switched off. The rebuild refuses while the EKS cluster or one of its EC2 servers is there.
 
 ### 7. Commit 1: recovery settings
 
@@ -629,13 +640,14 @@ What goes where:
 
 | Provider | Disaster recovery | Control plane lost | Restore in place | Drill | Storage step |
 |---|---|---|---|---|---|
-| AWS | partly built today | blocked: etcd snapshots | yes | yes | none: Cluster API on AWS has no EBS CSI yet |
-| Azure | partly built today (Blob) | blocked: etcd snapshots | yes | yes | Azure Disk CSI |
+| AWS | partly built today | blocked: etcd snapshots | yes | refused until KubeAid changes (TODO below) | none: Cluster API on AWS has no EBS CSI yet |
+| Azure | partly built today (Blob) | blocked: etcd snapshots | yes | refused until KubeAid changes (TODO below) | Azure Disk CSI |
 | Hetzner cloud | new | blocked: etcd snapshots | yes | yes | hcloud CSI (volumes not restored in v1) |
-| Hetzner bare metal | new | blocked: etcd snapshots | yes | on Hetzner cloud servers | Rook Ceph or ZFS LocalPV |
-| Hetzner hybrid | new | blocked: etcd snapshots | yes | on Hetzner cloud servers | as bare metal |
+| Hetzner bare metal | built | blocked: etcd snapshots | yes | on Hetzner cloud servers | Rook Ceph or ZFS LocalPV |
+| Hetzner hybrid | built | blocked: etcd snapshots | yes | on Hetzner cloud servers | as bare metal |
 | BYOH | refused: the hosts are the operator's own | refused | yes | refused | none |
-| EKS, AKS | refused | n/a (managed etcd) | yes, once `recover` stops refusing EKS and AKS (it refuses every kind today) | refused | EKS: EBS CSI |
+| EKS | built: the old EKS cluster and its EC2 servers must be deleted first | n/a (managed etcd) | yes | refused | EBS CSI |
+| AKS | refused: it has no backups yet | n/a (managed etcd) | yes | refused | none |
 | KubeOne bare metal | refused | refused | yes | refused | none |
 | Local (k3d, k0s) | refused | refused | refused | refused | none |
 
@@ -690,6 +702,9 @@ Task numbers match the session task list.
   - how to tell from the bucket which times can be restored, and whether a binlog is missing;
   - values in kubeaid-addons for the restore: the source folder and the target time, so commit 1 can set them and commit 2 can take them out;
   - an alert when the newest base backup or binlog gets too old.
+- **Drills on AWS and Azure (2026-12-27).** A copy there can't be kept apart from the live cluster yet. KubeAid needs:
+  - AWS: the instance profiles of the capi-cluster chart as values. Today every cluster in an account uses `nodes.cluster-api-provider-aws.sigs.k8s.io`, and the live cluster's Velero and key backup roles trust that role, so the copy could write to the live buckets. The copy also needs the EBS CSI driver, which self-managed AWS clusters don't get.
+  - Azure: a name per cluster for the Contributor role assignment in the workload identity composition. Today its ID is fixed in the whole subscription, and setting a cluster up deletes the assignment and makes it again. A copy would take the live cluster's access to Azure away.
 
 ## My calls (correct any)
 

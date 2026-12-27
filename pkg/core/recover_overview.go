@@ -50,6 +50,11 @@ type recoveryScope struct {
 	// oldServersOff is set when the provider's API says that no server of the old cluster runs.
 	oldServersOff bool
 
+	// reinstalled counts the bare-metal servers the rebuild installs again, or is empty without any.
+	// bareMetal names the ones this run stops first: none when an earlier run did.
+	reinstalled string
+	bareMetal   bareMetalServers
+
 	// settingsMerged is set when an earlier run merged the recovery settings.
 	settingsMerged bool
 
@@ -94,6 +99,7 @@ func (d unrestoredDatabase) restoreText() string {
 // clusterFolder is what the cluster's folder in kubeaid-config says about the rebuild.
 type clusterFolder struct {
 	servers       string
+	bareMetal     bareMetalLayout
 	data          foundData
 	sealedSecrets []sealedSecretsV1Aplha1.SealedSecret
 }
@@ -116,9 +122,11 @@ var readClusterFolderFn = func(ctx context.Context) (clusterFolder, error) {
 	if err != nil {
 		return clusterFolder{}, fmt.Errorf("reading the SealedSecrets: %w", err)
 	}
-	return clusterFolder{
-		servers: newServers(utils.GetClusterDir()), data: data, sealedSecrets: sealedSecrets,
-	}, nil
+	folder := clusterFolder{servers: newServers(utils.GetClusterDir()), data: data, sealedSecrets: sealedSecrets}
+	if config.UsingHetznerBareMetal() {
+		folder.bareMetal, err = readBareMetalLayout(utils.GetClusterDir())
+	}
+	return folder, err
 }
 
 func newRecoveryScope(
@@ -131,7 +139,8 @@ func newRecoveryScope(
 		unrestored:    folder.data.unrestored,
 		inBuckets:     folder.data.inBuckets,
 		unread:        folder.data.unread,
-		oldServersOff: globals.CloudProviderName == constants.CloudProviderHetzner,
+		oldServersOff: oldClusterChecked() && !config.UsingHetznerBareMetal(),
+		reinstalled:   reinstalledServers(),
 		volumes:       veleroEnabled() && config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackupsBucketName != "",
 	}
 }
@@ -183,25 +192,28 @@ func newServers(clusterDir string) string {
 	case constants.CloudProviderAzure:
 		controlPlane, groups = values.Azure.ControlPlane.Replicas, values.Azure.NodeGroups
 	}
-	if controlPlane == 0 {
-		return ""
-	}
 	var smallest, largest uint
 	for _, group := range groups {
 		smallest += group.MinSize
 		largest += group.MaxSize
 	}
-
-	servers := fmt.Sprintf("%d control plane", controlPlane)
-	switch {
-	case largest == 0:
-		return servers
-	case largest > smallest:
-		return fmt.Sprintf("%s, %d to %d workers", servers, smallest, largest)
-	case smallest == 1:
-		return servers + ", 1 worker"
+	workers := pluralize(int(smallest), "worker") //nolint:gosec // A node group's size.
+	if largest > smallest {
+		workers = fmt.Sprintf("%d to %d workers", smallest, largest)
 	}
-	return fmt.Sprintf("%s, %d workers", servers, smallest)
+
+	// AWS runs an EKS cluster's control plane.
+	if config.EKSEnabled() && largest > 0 {
+		return workers
+	}
+	if controlPlane == 0 {
+		return ""
+	}
+	servers := fmt.Sprintf("%d control plane", controlPlane)
+	if largest == 0 {
+		return servers
+	}
+	return servers + ", " + workers
 }
 
 // databasesWithoutBackups lists the databases ClusterAid sets up when general.yaml sets no backups.
@@ -232,10 +244,17 @@ func renderRows(rows []scopeRow, indent string, width int) []string {
 }
 
 func (s recoveryScope) serversText() string {
-	if s.servers == "" {
+	var parts []string
+	if s.servers != "" {
+		parts = append(parts, "new: "+s.servers)
+	}
+	if s.reinstalled != "" {
+		parts = append(parts, "reinstalled: "+s.reinstalled)
+	}
+	if len(parts) == 0 {
 		return "new ones"
 	}
-	return "new: " + s.servers
+	return strings.Join(parts, "; ")
 }
 
 // overviewLines says where each part of the cluster comes back from.
@@ -248,6 +267,9 @@ func (s recoveryScope) overviewLines(width int) []string {
 	var rows []scopeRow
 	if s.oldServersOff {
 		rows = append(rows, scopeRow{"Old cluster", "✓ no servers running"})
+	}
+	if len(s.bareMetal.all()) > 0 {
+		rows = append(rows, scopeRow{"Old cluster", "its bare-metal servers are stopped once you confirm"})
 	}
 	rows = append(rows, []scopeRow{
 		{"Servers", s.serversText()},
@@ -287,6 +309,9 @@ func (s recoveryScope) overviewLines(width int) []string {
 // lossRows says what's gone after the recovery.
 func (s recoveryScope) lossRows(plan recoveryPlan, now time.Time) []scopeRow {
 	var rows []scopeRow
+	if len(s.bareMetal.reinstalled) > 0 {
+		rows = append(rows, scopeRow{"Server disks", "everything. Every disk is wiped on " + serverNames(s.bareMetal.reinstalled)})
+	}
 	for _, restore := range plan.Databases {
 		rows = append(rows, scopeRow{restore.Instance, restore.goneAfterRebuild(now)})
 	}
@@ -331,19 +356,36 @@ func (s recoveryScope) steps(plan recoveryPlan, skipPRWorkflow bool) []string {
 	}
 
 	var steps []string
-	if len(plan.Databases) > 0 && !s.settingsMerged {
+	if len(s.bareMetal.reinstalled) > 0 {
+		steps = append(steps, "The bare-metal servers are restarted into Hetzner's rescue system, and their disks wiped")
+	}
+	if len(s.bareMetal.retired) > 0 {
+		steps = append(steps, "The replaced servers are restarted into it too, but keep their disks: "+
+			serverNames(s.bareMetal.retired)+". Cancel or wipe them: another restart would bring the old cluster back")
+	}
+	commits := len(plan.Databases) > 0 || s.reinstalled != ""
+	if commits && !s.settingsMerged {
 		steps = append(steps, merge+"the recovery settings")
 	}
-	steps = append(steps, "New servers are created, and their network and storage checked")
+	created := "New servers are created"
+	if s.reinstalled != "" {
+		created = "The servers are installed"
+	}
+	steps = append(steps, created+", and their network and storage checked")
 	steps = append(steps, merge+"the cluster's address, if it changed")
 	if s.volumes {
 		steps = append(steps, "The disks are restored from the newest Velero backup")
 	}
 	steps = append(steps, "You update DNS, if the ingress IP changed")
-	if len(plan.Databases) == 0 {
-		return append(steps, "The apps start")
+	apps := "The apps start"
+	if len(plan.Databases) > 0 {
+		apps += ", and the databases are restored"
 	}
-	return append(steps, "The apps start, and the databases are restored", merge+"the normal settings again")
+	steps = append(steps, apps)
+	if !commits {
+		return steps
+	}
+	return append(steps, merge+"the normal settings again")
 }
 
 // planLines is the plan, as the box before the confirm shows it.

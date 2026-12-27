@@ -418,7 +418,8 @@ type (
 	}
 
 	Server struct {
-		IP string `json:"server_ip"`
+		IP   string `json:"server_ip"`
+		Name string `json:"server_name"`
 	}
 )
 

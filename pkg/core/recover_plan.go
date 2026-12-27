@@ -16,7 +16,6 @@ import (
 
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
-	"github.com/Obmondo/clusteraid/pkg/globals"
 	"github.com/Obmondo/clusteraid/pkg/utils/ui"
 )
 
@@ -385,10 +384,21 @@ func askTargetTime(inventory databaseInventory) (time.Time, error) {
 // askTypedClusterName is the confirm before a recovery starts. Tests replace it.
 var askTypedClusterName = func(clusterName string) error {
 	input := typedClusterNameInput(clusterName, "Type "+clusterName+" to start")
-	if globals.CloudProviderName != constants.CloudProviderHetzner {
-		input = input.Description("The old cluster must be off: both writing to the same buckets would spoil the backups.")
+	if warning := rebuildWarning(); warning != "" {
+		input = input.Description(warning)
 	}
 	return ui.NewForm(huh.NewGroup(input)).Run()
+}
+
+// rebuildWarning is what the operator must know before typing the cluster's name.
+func rebuildWarning() string {
+	if config.UsingHetznerBareMetal() {
+		return "This wipes the disks of the bare-metal servers listed above."
+	}
+	if oldClusterChecked() {
+		return ""
+	}
+	return "The old cluster must be off: both writing to the same buckets would spoil the backups."
 }
 
 // typedClusterNameInput accepts only the cluster's name.
