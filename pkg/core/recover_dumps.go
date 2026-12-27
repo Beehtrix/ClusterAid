@@ -76,6 +76,9 @@ type dumpedDatabase struct {
 	command   []string
 	env       []coreV1.EnvVar
 
+	// mariaDB is set when the mariadb-operator loads the dump, with a Restore instead of the Job.
+	mariaDB *mariaDBBackup
+
 	// key is the newest dump's place in the bucket, or the snapshot's name.
 	key   string
 	taken time.Time
@@ -107,7 +110,7 @@ func (d dumpedDatabase) planned(why string) unrestoredDatabase {
 // backupPodOf returns the pod of a backup CronJob, or nil when the app has none with that name.
 func backupPodOf(objects []unstructured.Unstructured, name string) *coreV1.PodTemplateSpec {
 	for i := range objects {
-		if objects[i].GetKind() != "CronJob" || objects[i].GetName() != name {
+		if objects[i].GetKind() != kindCronJob || objects[i].GetName() != name {
 			continue
 		}
 		cronJob := &batchV1.CronJob{}
@@ -319,8 +322,15 @@ func (d *foundData) addDump(
 
 // countDumpFolders counts the backup jobs that write to each folder.
 func (d *foundData) countDumpFolders(objects []unstructured.Unstructured) {
+	if d.dumpFolders == nil {
+		d.dumpFolders = map[string]int{}
+	}
 	for i := range objects {
-		if objects[i].GetKind() != "CronJob" {
+		if objects[i].GetKind() == "Backup" && objects[i].GroupVersionKind().Group == mariaDBGroup {
+			bucket, _, folder := mariaDBBucket(&objects[i])
+			d.dumpFolders[bucket.endpoint+"/"+bucket.name+"/"+folder]++
+		}
+		if objects[i].GetKind() != kindCronJob {
 			continue
 		}
 		pod := backupPodOf(objects[i:i+1], objects[i].GetName())
@@ -334,11 +344,10 @@ func (d *foundData) countDumpFolders(objects []unstructured.Unstructured) {
 			folder = env["LOGICAL_BACKUP_S3_ENDPOINT"] + "/" + env["LOGICAL_BACKUP_S3_BUCKET"] + "/" + postgresDumpFolder(env)
 		case runsImage(pod, mongoDumpImage):
 			folder = env["AWS_S3_ENDPOINT"] + "/" + env["S3_BUCKET"] + "/" + env["S3_PATH"] + "/"
+		case runsImage(pod, mariaDBDumpImage):
+			folder = env["LOGICAL_BACKUP_S3_ENDPOINT"] + "/" + env["LOGICAL_BACKUP_S3_BUCKET"] + "/" + mariaDBJobFolder(env)
 		default:
 			continue
-		}
-		if d.dumpFolders == nil {
-			d.dumpFolders = map[string]int{}
 		}
 		d.dumpFolders[folder]++
 	}

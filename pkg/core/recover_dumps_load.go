@@ -18,6 +18,7 @@ import (
 	batchV1 "k8s.io/api/batch/v1"
 	coreV1 "k8s.io/api/core/v1"
 	k8sAPIErrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/utils/ptr"
@@ -70,6 +71,7 @@ var databaseKinds = []string{
 var databaseCRDs = map[string]string{
 	engineMongoDB:  "mongodbcommunity.mongodbcommunity.mongodb.com",
 	enginePostgres: "clusters.postgresql.cnpg.io",
+	engineMariaDB:  "mariadbs.k8s.mariadb.com",
 }
 
 // dumpSteps are the apps whose databases are loaded from a dump. Each database is made and loaded
@@ -155,16 +157,41 @@ func loadBeforeApp(ctx context.Context, clusterClient client.Client, app string,
 
 func allLoaded(ctx context.Context, clusterClient client.Client, dumps []*dumpRestore) (bool, error) {
 	for _, dump := range dumps {
-		job := &batchV1.Job{}
-		err := clusterClient.Get(ctx, client.ObjectKey{Namespace: dump.namespace, Name: dump.jobName()}, job)
-		if client.IgnoreNotFound(err) != nil {
+		loaded, err := dump.loaded(ctx, clusterClient)
+		if err != nil {
 			return false, fmt.Errorf("looking for an earlier restore: %w", err)
 		}
-		if err != nil || !jobHas(job, batchV1.JobComplete) {
+		if !loaded {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+func (d dumpedDatabase) loaded(ctx context.Context, clusterClient client.Client) (bool, error) {
+	if d.mariaDB == nil {
+		job := &batchV1.Job{}
+		err := clusterClient.Get(ctx, client.ObjectKey{Namespace: d.namespace, Name: d.jobName()}, job)
+		return err == nil && jobHas(job, batchV1.JobComplete), client.IgnoreNotFound(err)
+	}
+	for _, restore := range d.mariaDBRestores() {
+		err := clusterClient.Get(ctx, client.ObjectKeyFromObject(restore), restore)
+		if err != nil {
+			return false, ignoreNoSuchKind(err)
+		}
+		if done, failed := restoreState(restore); !done || failed != nil {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// ignoreNoSuchKind also ignores a kind whose operator isn't there yet.
+func ignoreNoSuchKind(err error) error {
+	if meta.IsNoMatchError(err) {
+		return nil
+	}
+	return client.IgnoreNotFound(err)
 }
 
 // startDatabases starts the databases' operators, then has ArgoCD make the app's databases only.
@@ -209,7 +236,11 @@ func startDatabases(ctx context.Context, clusterClient client.Client, app string
 	}
 
 	err = syncResourcesOf(ctx, app, func(resource argoCDV1Alpha1.ResourceStatus) bool {
-		return !resource.Hook && slices.Contains(databaseKinds, resource.Kind)
+		kinds := databaseKinds
+		if resource.Group == mariaDBGroup {
+			kinds = mariaDBKinds
+		}
+		return !resource.Hook && slices.Contains(kinds, resource.Kind)
 	})
 	if err != nil {
 		return fmt.Errorf("making the database: %w", err)
@@ -239,8 +270,6 @@ func syncResourcesOf(ctx context.Context, app string, wanted func(argoCDV1Alpha1
 // loadDump waits for the database, then loads its dump with a Job.
 func loadDump(ctx context.Context, clusterClient client.Client, dump dumpedDatabase) error {
 	bar := progress.FromCtx(ctx)
-	job := dump.job()
-
 	release := bar.InProgress("Waiting for the " + dump.engine + " " + dump.name)
 	err := waitForDumpDatabase(ctx, clusterClient, dump)
 	release()
@@ -249,7 +278,11 @@ func loadDump(ctx context.Context, clusterClient client.Client, dump dumpedDatab
 	}
 
 	release = bar.InProgress("Loading " + dump.name + " from its newest " + dump.backup())
-	err = runRestoreJob(ctx, clusterClient, job)
+	if dump.mariaDB != nil {
+		err = dump.loadMariaDB(ctx, clusterClient)
+	} else {
+		err = runRestoreJob(ctx, clusterClient, dump.job())
+	}
 	release()
 	if err != nil {
 		slog.WarnContext(ctx, "Couldn't restore a database", slog.String("database", dump.name), logger.Error(err))
@@ -288,9 +321,22 @@ func dumpDatabaseReady(object *unstructured.Unstructured) (ready bool, state str
 		}
 		running, _, _ := unstructured.NestedInt64(object.Object, "status", "readyReplicas")
 		return running > 0 && running >= wanted, fmt.Sprintf("%d of %d pods are ready", running, wanted)
+	case mariaDBGVK.Kind:
+		return readyCondition(object)
 	}
 	phase, _, _ := unstructured.NestedString(object.Object, "status", "phase")
 	return phase == "Running", phase
+}
+
+func readyCondition(object *unstructured.Unstructured) (ready bool, state string) {
+	conditions, _, _ := unstructured.NestedSlice(object.Object, "status", "conditions")
+	for _, item := range conditions {
+		if condition, _ := item.(map[string]any); condition["type"] == string(coreV1.PodReady) {
+			state, _ = condition["message"].(string)
+			return condition["status"] == string(metaV1.ConditionTrue), state
+		}
+	}
+	return false, ""
 }
 
 func (d dumpedDatabase) jobName() string {
@@ -343,7 +389,7 @@ func runRestoreJob(ctx context.Context, clusterClient client.Client, job *batchV
 		return nil
 	}
 	if err == nil && jobHas(found, batchV1.JobFailed) {
-		if err := deleteJob(ctx, clusterClient, found); err != nil {
+		if err := deleteAndWait(ctx, clusterClient, found); err != nil {
 			return err
 		}
 	}
@@ -353,17 +399,17 @@ func runRestoreJob(ctx context.Context, clusterClient client.Client, job *batchV
 	return waitForRestoreJob(ctx, clusterClient, job)
 }
 
-func deleteJob(ctx context.Context, clusterClient client.Client, job *batchV1.Job) error {
-	err := clusterClient.Delete(ctx, job, client.PropagationPolicy(metaV1.DeletePropagationForeground))
+func deleteAndWait(ctx context.Context, clusterClient client.Client, object client.Object) error {
+	err := clusterClient.Delete(ctx, object, client.PropagationPolicy(metaV1.DeletePropagationForeground))
 	if client.IgnoreNotFound(err) != nil {
-		return fmt.Errorf("deleting the failed restore job: %w", err)
+		return fmt.Errorf("deleting the earlier restore job: %w", err)
 	}
 	err = waitFor(ctx, databaseDeleteTimeout, func(ctx context.Context) (bool, error) {
-		err := clusterClient.Get(ctx, client.ObjectKeyFromObject(job), &batchV1.Job{})
+		err := clusterClient.Get(ctx, client.ObjectKeyFromObject(object), object)
 		return k8sAPIErrors.IsNotFound(err), client.IgnoreNotFound(err)
 	})
 	if err != nil {
-		return fmt.Errorf("deleting the failed restore job: %w", err)
+		return fmt.Errorf("deleting the earlier restore job: %w", err)
 	}
 	return nil
 }
@@ -453,14 +499,26 @@ func (d *dumpRestore) reportRow() scopeRow {
 }
 
 func (s recoveryScope) dumpsLeft() bool {
-	return slices.ContainsFunc(s.dumps, func(dump dumpRestore) bool { return dump.left != nil })
+	return slices.ContainsFunc(s.dumps, func(dump dumpRestore) bool { return dump.left != nil && !s.cameWithDisk(&dump) })
+}
+
+// cameWithDisk reports whether the database has data because Velero restored its disk.
+func (s recoveryScope) cameWithDisk(dump *dumpRestore) bool {
+	return dump.engine == engineMariaDB && s.volumes && !s.disks.Taken.IsZero() && errors.Is(dump.left, errAlreadyHasData)
+}
+
+func (s recoveryScope) dumpRow(dump *dumpRestore) scopeRow {
+	if s.cameWithDisk(dump) {
+		return scopeRow{dump.name, "✓ back with its disk, from the Velero backup of " + shortTime(s.disks.Taken) + " UTC"}
+	}
+	return dump.reportRow()
 }
 
 // leftDumpSteps is how to bring back the databases whose dumps weren't loaded.
 func (s recoveryScope) leftDumpSteps() []ui.Step {
 	var steps []ui.Step
 	for _, dump := range s.dumps {
-		if dump.left == nil {
+		if dump.left == nil || s.cameWithDisk(&dump) {
 			continue
 		}
 		if errors.Is(dump.left, errAlreadyHasData) {
@@ -478,7 +536,7 @@ func (s recoveryScope) leftDumpSteps() []ui.Step {
 func (d *dumpRestore) loadAgainStep() ui.Step {
 	step := ui.Step{
 		Text:     "Find out what stopped " + d.name + ":",
-		Commands: []string{fmt.Sprintf("kubectl logs -n %s job/%s", d.namespace, d.jobName())},
+		Commands: d.logCommands(),
 		Notes:    []string{"The " + d.backup() + "s are untouched."},
 	}
 	if file := d.saveJob(); file != "" {
@@ -492,15 +550,30 @@ func (d *dumpRestore) loadAgainStep() ui.Step {
 	return step
 }
 
+func (d *dumpRestore) logCommands() []string {
+	logs := "kubectl logs --all-containers -n " + d.namespace + " job/"
+	commands := []string{logs + d.jobName()}
+	if d.mariaDB != nil {
+		for _, restore := range d.mariaDBRestores() {
+			commands = append(commands, logs+restore.GetName())
+		}
+	}
+	return commands
+}
+
 // saveJob writes the restore Job next to the run's log, for the operator to run again. The backup
 // job's settings can hold keys, so only this user can read it.
 func (d *dumpRestore) saveJob() string {
 	if globals.LogFilePath == "" {
 		return ""
 	}
-	content, err := yaml.Marshal(d.job())
-	if err != nil {
-		return ""
+	var content []byte
+	for _, object := range d.restoreObjects() {
+		document, err := yaml.Marshal(object)
+		if err != nil {
+			return ""
+		}
+		content = append(append(content, "---\n"...), document...)
 	}
 	file := strings.TrimSuffix(globals.LogFilePath, ".log") + "-" + d.namespace + "-" + d.jobName() + ".yaml"
 	if err := os.WriteFile(file, content, 0o600); err != nil {
@@ -508,4 +581,15 @@ func (d *dumpRestore) saveJob() string {
 		return ""
 	}
 	return absolutePath(file)
+}
+
+func (d *dumpRestore) restoreObjects() []any {
+	if d.mariaDB == nil {
+		return []any{d.job()}
+	}
+	var objects []any
+	for _, restore := range d.mariaDBRestores() {
+		objects = append(objects, restore.Object)
+	}
+	return objects
 }

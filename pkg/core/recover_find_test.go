@@ -194,7 +194,7 @@ metadata: {name: opensearch-s3-snapshot-create}
 	assert.ElementsMatch(t, []unrestoredDatabase{
 		{name: "wiki", engine: "Postgres"},
 		{name: "shop-db", engine: "Postgres", backedUp: true, backups: "s3://shop-backups/shop-db"},
-		{name: "orders", engine: "MariaDB", backedUp: true},
+		{name: "orders", engine: "MariaDB", backedUp: true, why: whyNoBucket},
 		{name: "events", engine: "MongoDB"},
 		{name: "plain", engine: "OpenSearch", backedUp: true, why: whyUnknownJob},
 	}, data.unrestored)

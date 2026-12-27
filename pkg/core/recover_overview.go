@@ -316,7 +316,11 @@ func (s recoveryScope) overviewLines(width int) []string {
 	}
 	for _, dump := range s.dumps {
 		listed := unrestoredDatabase{name: dump.name, engine: dump.engine}
-		rows = append(rows, scopeRow{dump.name, listed.label() + "from its newest " + dump.backup() + ", " + shortTime(dump.taken) + " UTC"})
+		from := "from its newest " + dump.backup() + ", " + shortTime(dump.taken) + " UTC"
+		if s.volumes && listed.onVeleroDisk() {
+			from = "its disk from Velero, or " + strings.TrimPrefix(from, "from ") + ", if that's empty"
+		}
+		rows = append(rows, scopeRow{dump.name, listed.label() + from})
 	}
 	for _, database := range s.unrestored {
 		text := database.restoreText()
@@ -351,7 +355,11 @@ func (s recoveryScope) lossRows(plan recoveryPlan, now time.Time) []scopeRow {
 		rows = append(rows, scopeRow{restore.Instance, restore.goneAfterRebuild(now)})
 	}
 	for _, dump := range s.dumps {
-		rows = append(rows, scopeRow{dump.name, fmt.Sprintf("changes after %s UTC (%s)", exactTime(dump.taken), ago(now.Sub(dump.taken)))})
+		text := fmt.Sprintf("changes after %s UTC (%s)", exactTime(dump.taken), ago(now.Sub(dump.taken)))
+		if s.volumes && dump.engine == engineMariaDB {
+			text = "changes after the Velero backup, or its newest dump"
+		}
+		rows = append(rows, scopeRow{dump.name, text})
 	}
 	for _, database := range s.unrestored {
 		text := "everything"

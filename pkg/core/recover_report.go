@@ -107,7 +107,7 @@ func rebuildReport(
 		report.rows = append(report.rows, run.reportRow(restore, ""))
 	}
 	for i := range scope.dumps {
-		report.rows = append(report.rows, scope.dumps[i].reportRow())
+		report.rows = append(report.rows, scope.dumpRow(&scope.dumps[i]))
 	}
 	for _, database := range scope.unrestored {
 		report.notRestored = append(report.notRestored, scopeRow{database.name, database.reportText(scope.volumes)})

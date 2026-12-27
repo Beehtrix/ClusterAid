@@ -108,9 +108,12 @@ func (d *foundData) add(
 				return err
 			}
 		case "MariaDB.k8s.mariadb.com":
-			d.unrestored = append(d.unrestored, unrestoredDatabase{
-				name: object.GetName(), engine: engineMariaDB, backedUp: mariaDBBackedUp(object.GetName(), objects),
-			})
+			dump, why, backedUp := mariaDBDump(object, objects)
+			if !backedUp {
+				d.unrestored = append(d.unrestored, unrestoredDatabase{name: object.GetName(), engine: engineMariaDB})
+				continue
+			}
+			d.addDump(app, object, object.GetName(), engineMariaDB, dump, why)
 		case "MongoDBCommunity.mongodbcommunity.mongodb.com":
 			pod := backupPodOf(objects, object.GetName()+"-backup")
 			if pod == nil {
@@ -334,16 +337,6 @@ func lastValuesFile(app *argoCDV1Alpha1.Application, repos appRepos) (string, bo
 		return relative, err == nil
 	}
 	return "", false
-}
-
-func mariaDBBackedUp(name string, objects []unstructured.Unstructured) bool {
-	return slices.ContainsFunc(objects, func(object unstructured.Unstructured) bool {
-		if object.GroupVersionKind().Group != "k8s.mariadb.com" || !strings.HasSuffix(object.GetKind(), "Backup") {
-			return false
-		}
-		of, _, _ := unstructured.NestedString(object.Object, "spec", "mariaDbRef", "name")
-		return of == name
-	})
 }
 
 // keepsLogsInBucket reports whether the object is the config of a Loki that keeps its logs in a bucket.

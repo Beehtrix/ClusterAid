@@ -22,4 +22,4 @@ for chart in kubeaid-addons keycloakx netbird gitea harbor nextcloud matomo trae
 done
 tar -xzf "${dir}/kubeaid.tar.gz" -C "${dir}/kubeaid" --strip-components=1 --wildcards "${charts[@]}"
 
-CLUSTERAID_TEST_KUBEAID_DIR="${dir}/kubeaid" go test -count=1 -run '^TestKubeAid(NetBirdChart|ChartsDatabaseRecovery|DrillDatabases|DrillAppCharts|DrillStartsKeycloak|AppDatabases|Dumps|DumpsThatStayPlanned)$' ./pkg/core/
+CLUSTERAID_TEST_KUBEAID_DIR="${dir}/kubeaid" go test -count=1 -run '^TestKubeAid(NetBirdChart|ChartsDatabaseRecovery|DrillDatabases|DrillAppCharts|DrillStartsKeycloak|AppDatabases|Dumps|DumpsThatStayPlanned|MariaDBDumps)$' ./pkg/core/

@@ -16,4 +16,10 @@ var (
 
 	//go:embed restore-scripts/opensearch.py
 	openSearchRestoreScript string
+
+	//go:embed restore-scripts/mariadb.sh
+	mariaDBRestoreScript string
+
+	//go:embed restore-scripts/mariadb-empty.sh
+	mariaDBEmptyScript string
 )
