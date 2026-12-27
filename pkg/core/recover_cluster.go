@@ -49,6 +49,7 @@ type RecoverClusterArgs struct {
 var (
 	readSealedSecretsKeyBackupsFn = readSealedSecretsKeyBackups
 	bootstrapClusterFn            = BootstrapCluster
+	restoreDisksFn                = kubernetes.RestoreDisks
 	takeDatabaseInventoryFn       = func(ctx context.Context) ([]databaseInventory, error) {
 		return takeDatabaseInventory(ctx, databaseBucketClient())
 	}
@@ -97,8 +98,8 @@ func RecoverCluster(ctx context.Context, args RecoverClusterArgs) {
 
 // recoverFromDisaster rebuilds the cluster from its backups. It reads the sealed-secrets keys into
 // memory, asks how to restore each database, and commits the recovery settings to kubeaid-config.
-// Then it bootstraps the cluster with the keys, restores the newest Velero backup before the apps
-// start, and once they're up, commits kubeaid-config back to normal.
+// Then it bootstraps the cluster with the keys, restores the disks from the newest Velero backup before the
+// apps start, and once they're up, commits kubeaid-config back to normal.
 func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 	if refusal := recoverRefusal(); refusal != "" {
 		stopWithoutReport(ctx, refusal)
@@ -155,8 +156,13 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 		},
 		SkipClusterctlMove: false,
 	}
-	if veleroEnabled() {
-		bootstrapArgs.BeforeAppSync = restoreNewestVeleroBackup
+	if scope.volumes {
+		bootstrapArgs.BeforeAppSync = func(ctx context.Context, clusterClient client.Client) {
+			var err error
+			if scope.disks, err = restoreDisksFn(ctx, clusterClient); err != nil {
+				stop(ctx, stoppedBeforeAppsReport(err))
+			}
+		}
 	}
 
 	started := time.Now()
@@ -398,17 +404,13 @@ func sealedSecretsBucketKeys() *config.S3Credentials {
 	return credentials.SealedSecretsBackups
 }
 
-// restoreNewestVeleroBackup restores the newest Velero backup into the rebuilt cluster, before
-// the apps that use the volumes start. A cluster with no Velero bucket has no volumes to restore.
-func restoreNewestVeleroBackup(ctx context.Context, clusterClient client.Client) {
-	if config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackupsBucketName == "" {
-		slog.InfoContext(ctx, "No Velero bucket in disasterRecovery: no volumes to restore")
-		return
+// stoppedBeforeAppsReport says why the rebuild stopped before the apps, and how to carry on.
+func stoppedBeforeAppsReport(problem error) string {
+	next := "Fix the cause, then run `%s` again: it carries on from here."
+	if errors.Is(problem, kubernetes.ErrDisksIncomplete) {
+		next = "See why with `kubectl logs -n velero deployment/velero | grep level=error`. " +
+			"To carry on without what's missing, run `%s` again."
 	}
-
-	latestVeleroBackup, err := kubernetes.GetLatestVeleroBackup(ctx, clusterClient)
-	assert.AssertErrNil(ctx, err, "Failed identifying latest Velero backup")
-
-	err = kubernetes.RestoreVeleroBackup(ctx, clusterClient, latestVeleroBackup)
-	assert.AssertErrNil(ctx, err, "Failed restoring Velero backup")
+	return fmt.Sprintf("Stopped before the apps started: %s.\n  The backups are untouched, and the new servers keep running. "+
+		next, problem, rerunCommand())
 }

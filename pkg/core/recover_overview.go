@@ -49,9 +49,12 @@ type recoveryScope struct {
 	// settingsMerged is set when an earlier run merged the recovery settings.
 	settingsMerged bool
 
-	// volumes is set when the newest Velero backup is restored.
+	// volumes is set when the newest Velero backup is restored, and disks is what came back from it.
 	volumes bool
+	disks   kubernetes.RestoredDisks
 }
+
+const engineMariaDB = "MariaDB"
 
 // unrestoredDatabase is a database whose data recover doesn't bring back.
 type unrestoredDatabase struct {
@@ -201,7 +204,7 @@ func unrestoredDatabasesIn(clusterDir string) ([]unrestoredDatabase, error) {
 		if !isKnown {
 			found = append(found, databasesInValues(values, "Postgres", "postgresql", "backups", "logicalbackup")...)
 		}
-		found = append(found, databasesInValues(values, "MariaDB", "mariadb", "backup")...)
+		found = append(found, databasesInValues(values, engineMariaDB, "mariadb", "backup")...)
 		found = append(found, databasesInValues(values, "MongoDB", "mongodb", "logicalbackup")...)
 	}
 	return found, nil
@@ -315,7 +318,7 @@ func (s recoveryScope) lossRows(plan recoveryPlan, now time.Time) []scopeRow {
 	}
 	for _, database := range s.unrestored {
 		text := "everything"
-		if s.volumes {
+		if s.volumes && database.onVeleroDisk() {
 			text = "what the Velero backup doesn't hold"
 		}
 		if database.backedUp {
