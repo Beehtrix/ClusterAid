@@ -87,6 +87,11 @@ func RecoverCluster(ctx context.Context, args RecoverClusterArgs) {
 		leftovers.keepManagementCluster = true
 		restoreInPlace(ctx, args)
 
+	case recoverKindControlPlane:
+		// This run makes nothing on this machine.
+		leftovers.keepAll = true
+		recoverControlPlane(ctx, args)
+
 	case recoverKindDrill:
 		// A drill cleans up after itself, on Ctrl+C too. What's here besides belongs to the live cluster.
 		leftovers.keepAll = true
@@ -99,9 +104,9 @@ func RecoverCluster(ctx context.Context, args RecoverClusterArgs) {
 }
 
 // recoverFromDisaster rebuilds the cluster from its backups. It reads the sealed-secrets keys into
-// memory, asks how to restore each database, and commits the recovery settings to kubeaid-config.
-// Then it bootstraps the cluster with the keys, restores the disks from the newest Velero backup before the
-// apps start, and once they're up, commits kubeaid-config back to normal.
+// memory, asks how to restore the disks and each database, and commits the recovery settings to kubeaid-config.
+// Then it bootstraps the cluster with the keys, restores the disks from the picked Velero backup before
+// the apps start, and once they're up, commits kubeaid-config back to normal.
 func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 	if refusal := recoverRefusal(); refusal != "" {
 		stopWithoutReport(ctx, refusal)
@@ -109,6 +114,13 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 	}
 	if err := checkKubeAidVersion(ctx, config.ParsedGeneralConfig.Forks.KubeaidFork.Version); err != nil {
 		stop(ctx, err.Error())
+		return
+	}
+
+	lock, refusal := takeRecoveryLock(ctx, recoverKindDisasterRecovery, !args.Yes && stdinIsTerminal())
+	defer lock.leave(ctx)
+	if refusal != "" {
+		stopWithoutReport(ctx, refusal)
 		return
 	}
 
@@ -126,17 +138,9 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 		}
 	}
 
-	var backups []kubernetes.SealedSecretsKeyBackup
-	var err error
-	progress.While(os.Stderr, readingKeyBackups, func() { backups, err = readSealedSecretsKeyBackupsFn(ctx) })
-	if err != nil {
-		stop(ctx, "Couldn't read the sealed-secrets key backups: "+err.Error()+". Nothing was changed.")
-		return
-	}
-	if len(backups) == 0 {
-		stop(ctx, fmt.Sprintf("The sealed-secrets bucket %s holds no key backups (*.gz at its top level), "+
-			"so the cluster's SealedSecrets couldn't be decrypted. Nothing was changed.",
-			config.ParsedGeneralConfig.Cloud.DisasterRecovery.SealedSecretsBackupsBucketName))
+	backups, refusal := keyBackupsToRestore(ctx)
+	if refusal != "" {
+		stop(ctx, refusal)
 		return
 	}
 
@@ -162,13 +166,25 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 		}
 	}
 
+	bootstrapArgs.AppSteps = scope.dumpSteps
+
 	started := time.Now()
 	run := &databaseRestores{plan: plan, skipPRWorkflow: args.SkipPRWorkflow, yes: args.Yes}
-	if len(plan.Databases) > 0 {
-		if err := commitToKubeAidConfigFn(ctx, args.SkipPRWorkflow, "recovery settings", recoverySettings(plan)); err != nil {
-			stop(ctx, "Couldn't commit the recovery settings to kubeaid-config: "+err.Error()+". This run changed no server or database.")
+	if len(scope.bareMetal.all()) > 0 {
+		lock.startsChanging()
+	}
+	settings, changed, refusal := prepareServers(ctx, scope.bareMetal, recoverySettings(plan))
+	if refusal != "" {
+		stop(ctx, refusal)
+		return
+	}
+	// On bare metal, the plan in git also says that the old servers are stopped already.
+	if plan.hasSettings() || config.UsingHetznerBareMetal() {
+		if err := commitToKubeAidConfigFn(ctx, args.SkipPRWorkflow, "recovery settings", settings); err != nil {
+			stop(ctx, "Couldn't commit the recovery settings to kubeaid-config: "+err.Error()+". "+changed)
 			return
 		}
+		lock.startsChanging()
 		if err := raiseLocalRevisions(ctx, plan); err != nil {
 			stop(ctx, "Committed the recovery settings, but couldn't raise the revisions in "+
 				globals.GeneralConfigFilePath()+": "+err.Error())
@@ -177,20 +193,10 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 		bootstrapArgs.AfterAppsUp = func(ctx context.Context) {
 			err := commitToKubeAidConfigFn(ctx, args.SkipPRWorkflow, "back to normal after the recovery", run.finish())
 			assert.AssertErrNil(ctx, err, "Failed committing kubeaid-config back to normal")
-		}
-		bootstrapArgs.AfterAppSync = func(ctx context.Context, clusterClient client.Client) {
-			if instance, err := run.waitForAppDatabases(ctx, clusterClient); err != nil {
-				stop(ctx, run.stoppedRebuildReport(instance, err))
-			}
-		}
-		bootstrapArgs.WaitForDatabase = func(ctx context.Context, clusterClient client.Client, instance string) (bool, error) {
-			back, err := run.afterAppSync(ctx, clusterClient, instance)
-			if err != nil {
-				stop(ctx, run.stoppedRebuildReport(instance, err))
-			}
-			return back, err
+			lock.release(ctx)
 		}
 	}
+	run.waitDuring(&bootstrapArgs)
 
 	bootstrapArgs.ShowResult = func(ctx context.Context, keycloakAdminPassword string) {
 		took, gitHubApp := time.Since(started), githubAppStep(ctx)
@@ -204,7 +210,12 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 	}
 
 	// Bootstrap the new cluster, putting the keys in before the sealed-secrets controller starts.
+	lock.startsChanging()
 	bootstrapClusterFn(ctx, bootstrapArgs)
+	lock.release(ctx)
+	if scope.dumpsLeft() {
+		slog.WarnContext(ctx, "Rebuilt the cluster, but not every database was loaded from its backup")
+	}
 	if len(run.left) > 0 {
 		bootstrapArgs.ShowResult(ctx, "")
 		run.endWithout(ctx)
@@ -214,8 +225,42 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 	slog.InfoContext(ctx, "Cluster recovered successfully 🎊")
 }
 
-// planRecovery shows where everything comes back from, asks how to restore each database the
-// backups bucket holds, shows the plan and, without --yes, has the operator type the cluster's
+// waitDuring has the bootstrap wait for the databases the run restores.
+func (r *databaseRestores) waitDuring(bootstrapArgs *BootstrapClusterArgs) {
+	if len(r.plan.Databases) == 0 {
+		return
+	}
+	bootstrapArgs.AfterAppSync = func(ctx context.Context, clusterClient client.Client) {
+		if instance, err := r.waitForAppDatabases(ctx, clusterClient); err != nil {
+			stop(ctx, r.stoppedRebuildReport(instance, err))
+		}
+	}
+	bootstrapArgs.WaitForDatabase = func(ctx context.Context, clusterClient client.Client, instance string) (bool, error) {
+		back, err := r.afterAppSync(ctx, clusterClient, instance)
+		if err != nil {
+			stop(ctx, r.stoppedRebuildReport(instance, err))
+		}
+		return back, err
+	}
+}
+
+// keyBackupsToRestore reads the sealed-secrets key backups, or returns why the rebuild can't go on.
+func keyBackupsToRestore(ctx context.Context) (backups []kubernetes.SealedSecretsKeyBackup, refusal string) {
+	var err error
+	progress.While(os.Stderr, readingKeyBackups, func() { backups, err = readSealedSecretsKeyBackupsFn(ctx) })
+	if err != nil {
+		return nil, "Couldn't read the sealed-secrets key backups: " + err.Error() + ". Nothing was changed."
+	}
+	if len(backups) == 0 {
+		return nil, fmt.Sprintf("The sealed-secrets bucket %s holds no key backups (*.gz at its top level), "+
+			"so the cluster's SealedSecrets couldn't be decrypted. Nothing was changed.",
+			config.ParsedGeneralConfig.Cloud.DisasterRecovery.SealedSecretsBackupsBucketName)
+	}
+	return backups, ""
+}
+
+// planRecovery shows where everything comes back from, asks how to restore the disks and each
+// database the backups buckets hold, shows the plan and, without --yes, has the operator type the cluster's
 // name. With an unfinished rebuild's plan, it shows that one and asks nothing else. It returns a
 // refusal when the run must stop; this run has changed nothing by then.
 func planRecovery(
@@ -224,7 +269,7 @@ func planRecovery(
 	if !args.Yes && !stdinIsTerminal() {
 		failure.MarkNotAFailure()
 		return recoveryPlan{}, recoveryScope{}, "There's no terminal to confirm the recovery on, and --yes wasn't set. " +
-			"Nothing was changed. Run recover in a terminal, or with --yes to restore each database to its latest point."
+			"Nothing was changed. Run recover in a terminal, or with --yes to restore everything to its latest point."
 	}
 
 	var inventories []databaseInventory
@@ -244,6 +289,9 @@ func planRecovery(
 	if unfinished == nil {
 		inventories, err = folder.addAppInventories(ctx, inventories, !args.Yes)
 	}
+	if err == nil {
+		err = folder.addDumps(ctx, !args.Yes, unfinished.began())
+	}
 	if errors.Is(err, huh.ErrUserAborted) {
 		exitCancelledFn()
 		return recoveryPlan{}, recoveryScope{}, cancelledUnchanged
@@ -259,21 +307,41 @@ func planRecovery(
 
 	scope := newRecoveryScope(keyBackups, inventories, folder)
 	scope.secrets = secrets
+	if unfinished == nil && config.UsingHetznerBareMetal() {
+		if refusal := wipeRefusal(ctx, args); refusal != "" {
+			return recoveryPlan{}, recoveryScope{}, refusal
+		}
+		progress.While(os.Stderr, "Looking up the servers in Hetzner Robot",
+			func() { scope.bareMetal, refusal = findBareMetalServers(folder.bareMetal) })
+		if refusal != "" {
+			return recoveryPlan{}, recoveryScope{}, refusal
+		}
+	}
 	var plan recoveryPlan
 	title := "Recovery plan: rebuild " + config.ParsedGeneralConfig.Cluster.Name
 	if unfinished != nil {
 		plan, scope.settingsMerged = *unfinished, true
 		title = "Carrying on with the recovery planned on " + shortTime(plan.Created) + " UTC"
+		refusal = unfinishedVolumesRefusal(ctx, scope.velero, plan)
 	} else {
+		refusal = scope.readVolumeBackups(ctx)
+	}
+	if refusal != "" {
+		return recoveryPlan{}, recoveryScope{}, refusal
+	}
+	if unfinished == nil {
 		scope.printOverview()
-		plan, err = newRecoveryPlan(inventories, args.Yes)
+		plan, err = askRecoveryPlan(ctx, &scope, inventories, args.Yes)
+	}
+	if plan.Volumes != nil {
+		scope.volumes = plan.Volumes.Backup != ""
 	}
 	if errors.Is(err, huh.ErrUserAborted) {
 		exitCancelledFn()
 		return recoveryPlan{}, recoveryScope{}, cancelledUnchanged
 	}
 	if err != nil {
-		return recoveryPlan{}, recoveryScope{}, "Couldn't ask how to restore the databases: " + err.Error() + ". Nothing was changed."
+		return recoveryPlan{}, recoveryScope{}, "Couldn't plan the recovery: " + err.Error() + ". Nothing was changed."
 	}
 	if refusal := databaseRecoveryRefusal(plan); refusal != "" {
 		return recoveryPlan{}, recoveryScope{}, refusal
@@ -295,24 +363,30 @@ func planRecovery(
 	return plan, scope, ""
 }
 
+// askRecoveryPlan asks which backup the disks come from, then how to restore each database.
+func askRecoveryPlan(ctx context.Context, scope *recoveryScope, inventories []databaseInventory, yes bool) (recoveryPlan, error) {
+	volumes, err := newVolumeRestore(ctx, scope, yes)
+	if err != nil {
+		return recoveryPlan{}, err
+	}
+	plan, err := newRecoveryPlan(inventories, yes)
+	plan.Volumes = volumes
+	for _, dump := range scope.dumps {
+		plan.Dumps = append(plan.Dumps, dump.name)
+	}
+	return plan, err
+}
+
 // recoverRefusal says why disaster recovery can't run on this cluster's provider, or "" when it can.
 func recoverRefusal() string {
-	if config.EKSEnabled() {
-		return "`cluster recover` doesn't support EKS clusters yet — re-bootstrap and restore from the Velero backup manually"
-	}
 	if config.AKSEnabled() {
-		return "`cluster recover` doesn't support AKS clusters yet — re-bootstrap and restore manually"
+		return "An AKS cluster can't be rebuilt from backups: ClusterAid can't set them up on AKS yet, so there are none. " +
+			"That's planned. Nothing was changed. `clusteraid cluster bootstrap` makes a new cluster with the apps in " +
+			"kubeaid-config, without their data."
 	}
 
 	switch globals.CloudProviderName {
-	case constants.CloudProviderAWS, constants.CloudProviderAzure:
-		return disasterRecoveryConfigRefusal()
-
-	case constants.CloudProviderHetzner:
-		if mode := hetznerMode(); mode != constants.HetznerModeHCloud {
-			return fmt.Sprintf("`cluster recover` doesn't support Hetzner %s clusters yet: the rebuild would claim "+
-				"the same bare-metal servers, and recover can't yet check that the old cluster is off them.", mode)
-		}
+	case constants.CloudProviderAWS, constants.CloudProviderAzure, constants.CloudProviderHetzner:
 		return disasterRecoveryConfigRefusal()
 
 	case constants.CloudProviderLocal:
@@ -426,7 +500,11 @@ func prepareForApps(ctx context.Context, clusterClient client.Client, scope *rec
 	}
 	if scope.volumes {
 		var err error
-		if scope.disks, err = restoreDisksFn(ctx, clusterClient); err != nil {
+		var from kubernetes.DiskBackup
+		if plan.Volumes != nil {
+			from = kubernetes.DiskBackup{Name: plan.Volumes.Backup, Namespaces: plan.Volumes.Namespaces}
+		}
+		if scope.disks, err = restoreDisksFn(ctx, clusterClient, from); err != nil {
 			return err
 		}
 	}

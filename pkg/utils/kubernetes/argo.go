@@ -6,6 +6,7 @@ package kubernetes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -429,7 +430,14 @@ type AppSyncStep struct {
 	// means its manifests (Ingress included) were applied, not that
 	// the TLS cert was actually issued.
 	AfterSync func(context.Context) error
+
+	// BeforeSync, if non-nil, runs right before Name is synced. When it
+	// returns ErrHoldApp, this run leaves the App unsynced and goes on.
+	BeforeSync func(context.Context) error
 }
+
+// ErrHoldApp keeps an App from being synced.
+var ErrHoldApp = errors.New("the app is held back")
 
 // SyncAllArgoCDApps lists and syncs all the ArgoCD Apps.
 //
@@ -573,15 +581,9 @@ func (m *ArgoCDAppManager) syncAllArgoCDApps(ctx context.Context,
 		if !argoCDAppListContains(response.Items, step.Name) {
 			continue
 		}
-		if err := m.syncArgoCDAppWithProgress(ctx, step.Name, noResources); err != nil {
-			return err
-		}
 		syncedAsStep[step.Name] = true
-
-		if step.AfterSync != nil {
-			if err := step.AfterSync(ctx); err != nil {
-				return fmt.Errorf("after-sync hook for ArgoCD app %q failed: %w", step.Name, err)
-			}
+		if err := m.syncStep(ctx, step); err != nil {
+			return err
 		}
 	}
 
@@ -596,6 +598,29 @@ func (m *ArgoCDAppManager) syncAllArgoCDApps(ctx context.Context,
 		}
 	}
 
+	return nil
+}
+
+// syncStep syncs one ordered App between its two hooks.
+func (m *ArgoCDAppManager) syncStep(ctx context.Context, step AppSyncStep) error {
+	if step.BeforeSync != nil {
+		err := step.BeforeSync(ctx)
+		if errors.Is(err, ErrHoldApp) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("before-sync hook for ArgoCD app %q failed: %w", step.Name, err)
+		}
+	}
+	if err := m.syncArgoCDAppWithProgress(ctx, step.Name, noResources); err != nil {
+		return err
+	}
+	if step.AfterSync == nil {
+		return nil
+	}
+	if err := step.AfterSync(ctx); err != nil {
+		return fmt.Errorf("after-sync hook for ArgoCD app %q failed: %w", step.Name, err)
+	}
 	return nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	veleroV1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
+	appsV1 "k8s.io/api/apps/v1"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	crFake "sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -51,11 +52,19 @@ func earlierRestore(phase veleroV1.RestorePhase) *veleroV1.Restore {
 func veleroCluster(t *testing.T, endAs veleroV1.RestoreStatus, objects ...client.Object) client.Client {
 	t.Helper()
 	savedPoll, savedSync, savedRestore := veleroPollInterval, veleroSyncWait, veleroRestoreWait
-	t.Cleanup(func() { veleroPollInterval, veleroSyncWait, veleroRestoreWait = savedPoll, savedSync, savedRestore })
+	savedCleanUp, savedGone := veleroCleanUpWait, veleroPodsGoneWait
+	t.Cleanup(func() {
+		veleroPollInterval, veleroSyncWait, veleroRestoreWait = savedPoll, savedSync, savedRestore
+		veleroCleanUpWait, veleroPodsGoneWait = savedCleanUp, savedGone
+	})
+	veleroCleanUpWait, veleroPodsGoneWait = 50*time.Millisecond, 200*time.Millisecond
 	veleroPollInterval, veleroSyncWait, veleroRestoreWait = time.Millisecond, 50*time.Millisecond, 200*time.Millisecond
 
+	scheme := newVeleroTestScheme(t)
+	require.NoError(t, appsV1.AddToScheme(scheme))
+
 	looks := 0
-	return crFake.NewClientBuilder().WithScheme(newVeleroTestScheme(t)).WithObjects(objects...).
+	return crFake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).
 		WithInterceptorFuncs(interceptor.Funcs{
 			Get: func(ctx context.Context, cl client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 				restore, ok := obj.(*veleroV1.Restore)
@@ -117,7 +126,7 @@ func TestRestoreDisksPicksTheBackup(t *testing.T) {
 			cl := veleroCluster(t, veleroV1.RestoreStatus{Phase: veleroV1.RestorePhaseCompleted},
 				append(tc.backups, syncedLocation())...)
 
-			disks, err := RestoreDisks(context.Background(), cl)
+			disks, err := RestoreDisks(context.Background(), cl, DiskBackup{})
 			require.NoError(t, err)
 
 			restores := restoresIn(t, cl)
@@ -138,14 +147,10 @@ func TestRestoreDisksPicksTheBackup(t *testing.T) {
 //nolint:paralleltest // It shortens the package's waits.
 func TestRestoreDisksLeavesTheRestOut(t *testing.T) {
 	cl := veleroCluster(t, veleroV1.RestoreStatus{Phase: veleroV1.RestorePhaseCompleted}, syncedLocation(),
-		veleroBackup("daily", -time.Hour, veleroV1.BackupPhaseCompleted),
-		&veleroV1.PodVolumeBackup{ObjectMeta: metaV1.ObjectMeta{
-			Name: "copied", Namespace: constants.NamespaceVelero, Labels: map[string]string{veleroV1.BackupNameLabel: "daily"},
-		}})
+		veleroBackup("daily", -time.Hour, veleroV1.BackupPhaseCompleted))
 
-	disks, err := RestoreDisks(context.Background(), cl)
+	_, err := RestoreDisks(context.Background(), cl, DiskBackup{})
 	require.NoError(t, err)
-	assert.Equal(t, 1, disks.FileBackups)
 
 	spec := restoresIn(t, cl)[0].Spec
 	assert.Contains(t, spec.IncludedResources, "persistentvolumeclaims")
@@ -154,6 +159,24 @@ func TestRestoreDisksLeavesTheRestOut(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "!cnpg.io/cluster", selector.String())
 	assert.True(t, *spec.RestorePVs)
+}
+
+//nolint:paralleltest // It shortens the package's waits.
+func TestRestoreDisksFromThePickedBackup(t *testing.T) {
+	objects := []client.Object{
+		syncedLocation(),
+		veleroBackup("picked", -48*time.Hour, veleroV1.BackupPhaseCompleted), veleroBackup("newest", -time.Hour, veleroV1.BackupPhaseCompleted),
+	}
+	cl := veleroCluster(t, veleroV1.RestoreStatus{Phase: veleroV1.RestorePhaseCompleted}, objects...)
+	disks, err := RestoreDisks(context.Background(), cl, DiskBackup{Name: "picked"})
+	require.NoError(t, err)
+	assert.Equal(t, rebuiltAt.Add(-48*time.Hour), disks.Taken.UTC())
+	assert.Equal(t, "picked", restoresIn(t, cl)[0].Spec.BackupName)
+
+	cl = veleroCluster(t, veleroV1.RestoreStatus{}, objects...)
+	_, err = RestoreDisks(context.Background(), cl, DiskBackup{Name: "gone"})
+	require.ErrorContains(t, err, "gone", "another backup isn't taken instead")
+	assert.Empty(t, restoresIn(t, cl))
 }
 
 //nolint:paralleltest // It shortens the package's waits.
@@ -206,7 +229,7 @@ func TestRestoreDisksEnds(t *testing.T) {
 			}
 			cl := veleroCluster(t, tc.endAs, objects...)
 
-			disks, err := RestoreDisks(context.Background(), cl)
+			disks, err := RestoreDisks(context.Background(), cl, DiskBackup{})
 			if tc.wantErr == "" {
 				require.NoError(t, err)
 			} else {
@@ -226,10 +249,10 @@ func TestRestoreDisksUnreadableBucket(t *testing.T) {
 	location := syncedLocation()
 	location.Status = veleroV1.BackupStorageLocationStatus{Message: "access denied"}
 
-	_, err := RestoreDisks(context.Background(), veleroCluster(t, veleroV1.RestoreStatus{}, location))
+	_, err := RestoreDisks(context.Background(), veleroCluster(t, veleroV1.RestoreStatus{}, location), DiskBackup{})
 	require.ErrorContains(t, err, "access denied")
 
-	_, err = RestoreDisks(context.Background(), veleroCluster(t, veleroV1.RestoreStatus{}))
+	_, err = RestoreDisks(context.Background(), veleroCluster(t, veleroV1.RestoreStatus{}), DiskBackup{})
 	require.ErrorContains(t, err, "not found")
 }
 

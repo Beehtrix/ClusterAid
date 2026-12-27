@@ -364,17 +364,9 @@ func (r *databaseRestores) finish() clusterFolderChange {
 			return err
 		}
 		plan := r.plan
-		plan.Kind, plan.Databases = string(recoverKindRestoreInPlace), r.leftInPlace()
-		if len(plan.Databases) == 0 {
-			return removePlan(clusterDir, relativeDir, workTree)
-		}
+		plan.Kind, plan.Databases, plan.Volumes = string(recoverKindRestoreInPlace), r.left, nil
 		return writePlan(clusterDir, plan)
 	}
-}
-
-// leftInPlace are the left databases a restore in place can carry on with: ClusterAid's own.
-func (r *databaseRestores) leftInPlace() []databaseRestore {
-	return slices.DeleteFunc(slices.Clone(r.left), func(left databaseRestore) bool { return left.database.App != "" })
 }
 
 func writePlan(clusterDir string, plan recoveryPlan) error {

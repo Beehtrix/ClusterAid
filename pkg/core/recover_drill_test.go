@@ -106,7 +106,7 @@ func testDrillPlan(t *testing.T, live *config.GeneralConfig) drillPlan {
 		Name: testDrill, Live: live.Cluster.Name, Branch: testDrillBranch, Created: time.Now(),
 		Databases: []databaseRestore{keycloak, newDatabaseRestore(netBirdInventory, restoreLatest)},
 		worker:    worker,
-		keys:      &config.S3Credentials{AccessKeyID: "read-only-id", SecretAccessKey: "read-only-secret"},
+		keys:      map[backupsBucket]config.S3Credentials{{name: testBackupsBucket}: {AccessKeyID: "read-only-id", SecretAccessKey: "read-only-secret"}},
 	}
 }
 
@@ -142,7 +142,7 @@ func renderDrill(t *testing.T) (live *config.GeneralConfig, plan drillPlan, clus
 	live = useDrillConfig(t)
 	plan = testDrillPlan(t, live)
 	kubeAidDir, liveDir := writeLiveFolder(t)
-	databases, err := drillDatabases(plan, live, kubeAidDir, liveDir)
+	databases, err := drillDatabases(t.Context(), plan, live, appRepos{kubeAidDir: kubeAidDir, clusterDir: liveDir})
 	require.NoError(t, err)
 
 	origSeal := sealDrillSecretFn
@@ -331,6 +331,7 @@ func setUpDrill(t *testing.T) (messages *[]string, provider *fakeDrillCloud, ste
 	origName, origKeys, origLive, origStart := askDrillName, askDrillBucketKeys, askToUseLiveKeys, askToStartDrill
 	origCheck, origRestorePoint := checkDrillBucketKeys, askDatabaseRestore
 	origAll, origKeyCheck := askAllToLatest, checkArgoCDKeyReadOnlyFn
+	origApps, origReadApps, origStartApps := askToStartApps, readDrillAppsFn, startDrillAppsFn
 	t.Cleanup(func() {
 		drillCloudFn, createDevEnvFn, provisionAndSetupMainClusterFn = origCloud, origEnv, origProvision
 		restoreDrillDatabasesFn, prepareDrillFilesFn, gitAuthMethodFn = origRestore, origPrepare, origAuth
@@ -338,6 +339,7 @@ func setUpDrill(t *testing.T) (messages *[]string, provider *fakeDrillCloud, ste
 		askDrillName, askDrillBucketKeys, askToUseLiveKeys, askToStartDrill = origName, origKeys, origLive, origStart
 		checkDrillBucketKeys, askDatabaseRestore = origCheck, origRestorePoint
 		askAllToLatest, checkArgoCDKeyReadOnlyFn = origAll, origKeyCheck
+		askToStartApps, readDrillAppsFn, startDrillAppsFn = origApps, origReadApps, origStartApps
 	})
 	step := func(name string) { *steps = append(*steps, name) }
 
@@ -353,12 +355,13 @@ func setUpDrill(t *testing.T) (messages *[]string, provider *fakeDrillCloud, ste
 		return databaseRestore{}, nil
 	}
 	checkArgoCDKeyReadOnlyFn = func(context.Context) string { return "" }
-	askDrillBucketKeys = func() (*config.S3Credentials, error) {
+	askDrillBucketKeys = func(string) (*config.S3Credentials, error) {
 		return &config.S3Credentials{AccessKeyID: "read-only-id", SecretAccessKey: "read-only-secret"}, nil
 	}
 	askToUseLiveKeys = func(string) error { t.Fatal("asked for the live keys"); return nil }
 	checkDrillBucketKeys = func(context.Context, drillPlan) error { return nil }
 	askToStartDrill = func(string) (bool, error) { return true, nil }
+	askToStartApps = func() (bool, error) { return false, nil }
 	gitAuthMethodFn = func(context.Context) (transport.AuthMethod, error) { return nil, nil }
 	prepareDrillFilesFn = func(run *drillRun, _ context.Context, _ transport.AuthMethod) error {
 		run.home.record.Branch = run.plan.Branch
@@ -426,10 +429,10 @@ func TestCancelledDrillCreatesNothing(t *testing.T) {
 			askDrillName = func(string) (string, error) { t.Fatal("asked before the key check"); return "", nil }
 		}},
 		{"at the keys", func(*fakeDrillCloud) {
-			askDrillBucketKeys = func() (*config.S3Credentials, error) { return nil, huh.ErrUserAborted }
+			askDrillBucketKeys = func(string) (*config.S3Credentials, error) { return nil, huh.ErrUserAborted }
 		}},
 		{"at the live keys", func(*fakeDrillCloud) {
-			askDrillBucketKeys = func() (*config.S3Credentials, error) { return nil, nil }
+			askDrillBucketKeys = func(string) (*config.S3Credentials, error) { return nil, nil }
 			askToUseLiveKeys = func(string) error { return huh.ErrUserAborted }
 		}},
 		{"at the confirm", func(*fakeDrillCloud) { askToStartDrill = func(string) (bool, error) { return false, nil } }},
@@ -507,8 +510,16 @@ func TestDrillRefusals(t *testing.T) {
 		{"bare metal", "only Hetzner cloud", func(*drillArgs) {
 			config.ParsedGeneralConfig.Cloud.Hetzner.Mode = constants.HetznerModeBareMetal
 		}},
-		{"a workload cluster", "VPN cluster", func(*drillArgs) { config.ParsedGeneralConfig.Cluster.Type = constants.ClusterTypeWorkload }},
-		{"no backups", "no database backups", func(*drillArgs) { config.ParsedGeneralConfig.Cloud.DisasterRecovery = nil }},
+		{"no backups", "nothing to test. It found shop-orders (MariaDB: planned).", func(*drillArgs) {
+			config.ParsedGeneralConfig.Cloud.DisasterRecovery = nil
+			readClusterFolderFn = func(context.Context) (clusterFolder, error) {
+				return clusterFolder{data: foundData{unrestored: []unrestoredDatabase{{name: "shop-orders", engine: engineMariaDB, backedUp: true}}}}, nil
+			}
+		}},
+		{"no backups and no kubeaid-config", "looking for the apps' databases", func(*drillArgs) {
+			config.ParsedGeneralConfig.Cloud.DisasterRecovery = nil
+			readClusterFolderFn = func(context.Context) (clusterFolder, error) { return clusterFolder{}, errors.New("no key") }
+		}},
 		{"an old KubeAid", "42.1.0 or newer", func(*drillArgs) { config.ParsedGeneralConfig.Forks.KubeaidFork.Version = "42.0.0" }},
 		{"an unknown KubeAid", "42.1.0 or newer", func(*drillArgs) { config.ParsedGeneralConfig.Forks.KubeaidFork.Version = "main" }},
 		{"no terminal", "no terminal", func(*drillArgs) { stdinIsTerminal = func() bool { return false } }},
@@ -694,7 +705,7 @@ func TestDrillResultBox(t *testing.T) {
 		}},
 		{"one of two", plan, []drillResult{keycloak, broken}, drillPartlyRestored, []string{
 			"✗ 1 of 2 databases didn't come back", "KEYCLOAK   came back in 4m 0s", "NETBIRD    didn't come back ", "not ready after 2h: Setting up primary",
-			"Postgres started from keycloak's backup only.", "Find out what went wrong",
+			"Postgres started for keycloak only.", "Find out what went wrong",
 		}},
 		{"none", one, []drillResult{{restore: plan.Databases[0], problem: broken.problem}}, drillPartlyRestored, []string{
 			"✗ The database didn't come back", "Find out what went wrong",
@@ -784,7 +795,7 @@ func TestDrillQuestionsFit(t *testing.T) {
 	var typed, typedID, typedKey string
 	name := testDrill
 	questions := append([]huh.Field{drillNameQuestion("demo-cluster", &name), liveKeysQuestion("demo-cluster", &typed)},
-		drillKeysQuestions(&typedID, &typedKey)...)
+		drillKeysQuestions(testBackupsBucket, &typedID, &typedKey)...)
 	for _, question := range questions {
 		question.Focus()
 		for line := range strings.SplitSeq(question.View(), "\n") {

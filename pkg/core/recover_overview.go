@@ -39,6 +39,9 @@ type recoveryScope struct {
 	// databases are the ones recover restores.
 	databases []databaseInventory
 
+	// dumps are the databases that are loaded from a dump or a snapshot.
+	dumps []dumpRestore
+
 	// unrestored are the cluster's other databases.
 	unrestored []unrestoredDatabase
 
@@ -50,12 +53,23 @@ type recoveryScope struct {
 	// oldServersOff is set when the provider's API says that no server of the old cluster runs.
 	oldServersOff bool
 
+	// reinstalled counts the bare-metal servers the rebuild installs again, or is empty without any.
+	// bareMetal names the ones this run stops first: none when an earlier run did.
+	reinstalled string
+	bareMetal   bareMetalServers
+
 	// settingsMerged is set when an earlier run merged the recovery settings.
 	settingsMerged bool
 
-	// volumes is set when the newest Velero backup is restored, and disks is what came back from it.
+	// volumes is set when a Velero backup is restored, and disks is what came back from it.
 	volumes bool
 	disks   kubernetes.RestoredDisks
+
+	// velero is how the new cluster's Velero is set up, backups are the ones it can restore, the newest
+	// first, and expiring counts the ones left out because they expire.
+	velero   veleroSettings
+	backups  []kubernetes.VeleroBackup
+	expiring int
 }
 
 const engineMariaDB = "MariaDB"
@@ -69,6 +83,8 @@ type unrestoredDatabase struct {
 	backups  string
 	// unreadable is set when recover could restore the database, but couldn't read its backups.
 	unreadable bool
+	// why says what keeps recover from restoring its backups, or that there are none yet.
+	why string
 }
 
 func (d unrestoredDatabase) label() string {
@@ -83,10 +99,17 @@ func (d unrestoredDatabase) restoreText() string {
 	switch {
 	case d.unreadable:
 		return d.label() + "its backups can't be read, restore it yourself"
-	case d.backedUp && d.engine == engineOpenSearch:
-		return d.label() + "planned, restore its snapshot yourself for now"
 	case d.backedUp:
-		return d.label() + "planned, restore it yourself for now"
+		text := d.label() + "planned, restore it yourself for now"
+		if d.engine == engineOpenSearch {
+			text = d.label() + "planned, restore its snapshot yourself for now"
+		}
+		if d.why != "" {
+			text += ": " + d.why
+		}
+		return text
+	case d.why != "":
+		return d.label() + d.why
 	}
 	return d.label() + "no backup, it starts empty"
 }
@@ -94,8 +117,10 @@ func (d unrestoredDatabase) restoreText() string {
 // clusterFolder is what the cluster's folder in kubeaid-config says about the rebuild.
 type clusterFolder struct {
 	servers       string
+	bareMetal     bareMetalLayout
 	data          foundData
 	sealedSecrets []sealedSecretsV1Aplha1.SealedSecret
+	velero        veleroSettings
 }
 
 // readClusterFolderFn reads the cluster's folder in kubeaid-config. Tests replace it.
@@ -107,12 +132,7 @@ var readClusterFolderFn = func(ctx context.Context) (clusterFolder, error) {
 	_ = git.CloneRepo(ctx, config.ParsedGeneralConfig.Forks.KubeaidConfigFork.URL, auth)
 	// The check bootstrap would do later, done while nothing has changed yet.
 	cloneAndCheckKubeAidFn(ctx, auth, true, true)
-	forks := config.ParsedGeneralConfig.Forks
-	data, err := findData(ctx, appRepos{
-		kubeAidURL: forks.KubeaidFork.URL, kubeAidDir: utils.GetKubeAidDir(),
-		configURL: forks.KubeaidConfigFork.URL, configDir: utils.GetKubeAidConfigDir(),
-		clusterDir: utils.GetClusterDir(),
-	})
+	data, err := findData(ctx, clusterAppRepos())
 	if err != nil {
 		return clusterFolder{}, err
 	}
@@ -121,23 +141,35 @@ var readClusterFolderFn = func(ctx context.Context) (clusterFolder, error) {
 	if err != nil {
 		return clusterFolder{}, fmt.Errorf("reading the SealedSecrets: %w", err)
 	}
-	return clusterFolder{
-		servers: newServers(utils.GetClusterDir()), data: data, sealedSecrets: sealedSecrets,
-	}, nil
+	folder := clusterFolder{servers: newServers(utils.GetClusterDir()), data: data, sealedSecrets: sealedSecrets}
+	if folder.velero, err = readVeleroSettings(utils.GetClusterDir()); err != nil {
+		return clusterFolder{}, err
+	}
+	if config.UsingHetznerBareMetal() {
+		folder.bareMetal, err = readBareMetalLayout(utils.GetClusterDir())
+	}
+	return folder, err
 }
 
 func newRecoveryScope(
 	keyBackups []kubernetes.SealedSecretsKeyBackup, databases []databaseInventory, folder clusterFolder,
 ) recoveryScope {
+	var dumps []dumpRestore
+	for _, dump := range folder.data.dumps {
+		dumps = append(dumps, dumpRestore{dumpedDatabase: dump})
+	}
 	return recoveryScope{
+		dumps:         dumps,
 		servers:       folder.servers,
 		keysTaken:     newestKeyBackup(keyBackups),
 		databases:     databases,
 		unrestored:    folder.data.unrestored,
 		inBuckets:     folder.data.inBuckets,
 		unread:        folder.data.unread,
-		oldServersOff: globals.CloudProviderName == constants.CloudProviderHetzner,
+		oldServersOff: oldClusterChecked() && !config.UsingHetznerBareMetal(),
+		reinstalled:   reinstalledServers(),
 		volumes:       veleroEnabled() && config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackupsBucketName != "",
+		velero:        folder.velero,
 	}
 }
 
@@ -188,25 +220,28 @@ func newServers(clusterDir string) string {
 	case constants.CloudProviderAzure:
 		controlPlane, groups = values.Azure.ControlPlane.Replicas, values.Azure.NodeGroups
 	}
-	if controlPlane == 0 {
-		return ""
-	}
 	var smallest, largest uint
 	for _, group := range groups {
 		smallest += group.MinSize
 		largest += group.MaxSize
 	}
-
-	servers := fmt.Sprintf("%d control plane", controlPlane)
-	switch {
-	case largest == 0:
-		return servers
-	case largest > smallest:
-		return fmt.Sprintf("%s, %d to %d workers", servers, smallest, largest)
-	case smallest == 1:
-		return servers + ", 1 worker"
+	workers := pluralize(int(smallest), "worker") //nolint:gosec // A node group's size.
+	if largest > smallest {
+		workers = fmt.Sprintf("%d to %d workers", smallest, largest)
 	}
-	return fmt.Sprintf("%s, %d workers", servers, smallest)
+
+	// AWS runs an EKS cluster's control plane.
+	if config.EKSEnabled() && largest > 0 {
+		return workers
+	}
+	if controlPlane == 0 {
+		return ""
+	}
+	servers := fmt.Sprintf("%d control plane", controlPlane)
+	if largest == 0 {
+		return servers
+	}
+	return servers + ", " + workers
 }
 
 // databasesWithoutBackups lists the databases ClusterAid sets up when general.yaml sets no backups.
@@ -237,10 +272,17 @@ func renderRows(rows []scopeRow, indent string, width int) []string {
 }
 
 func (s recoveryScope) serversText() string {
-	if s.servers == "" {
+	var parts []string
+	if s.servers != "" {
+		parts = append(parts, "new: "+s.servers)
+	}
+	if s.reinstalled != "" {
+		parts = append(parts, "reinstalled: "+s.reinstalled)
+	}
+	if len(parts) == 0 {
 		return "new ones"
 	}
-	return "new: " + s.servers
+	return strings.Join(parts, "; ")
 }
 
 // overviewLines says where each part of the cluster comes back from.
@@ -253,6 +295,9 @@ func (s recoveryScope) overviewLines(width int) []string {
 	var rows []scopeRow
 	if s.oldServersOff {
 		rows = append(rows, scopeRow{"Old cluster", "✓ no servers running"})
+	}
+	if len(s.bareMetal.all()) > 0 {
+		rows = append(rows, scopeRow{"Old cluster", "its bare-metal servers are stopped once you confirm"})
 	}
 	rows = append(rows, []scopeRow{
 		{"Servers", s.serversText()},
@@ -269,6 +314,14 @@ func (s recoveryScope) overviewLines(width int) []string {
 		}
 		rows = append(rows, scopeRow{database.instance, text})
 	}
+	for _, dump := range s.dumps {
+		listed := unrestoredDatabase{name: dump.name, engine: dump.engine}
+		from := "from its newest " + dump.backup() + ", " + shortTime(dump.taken) + " UTC"
+		if s.volumes && listed.onVeleroDisk() {
+			from = "its disk from Velero, or " + strings.TrimPrefix(from, "from ") + ", if that's empty"
+		}
+		rows = append(rows, scopeRow{dump.name, listed.label() + from})
+	}
 	for _, database := range s.unrestored {
 		text := database.restoreText()
 		if s.volumes && database.onVeleroDisk() && !database.backedUp {
@@ -284,7 +337,10 @@ func (s recoveryScope) overviewLines(width int) []string {
 	}
 	disks := scopeRow{"Other disks", ui.Warning("✗ no backup: they start empty")}
 	if s.volumes {
-		disks.text = "from the newest Velero backup"
+		disks.text = "from a Velero backup"
+	}
+	if s.volumes && len(s.backups) > 0 {
+		disks.text += ", up to " + shortTime(s.backups[0].Taken) + " UTC"
 	}
 	return renderRows(append(rows, disks), "  ", width)
 }
@@ -292,8 +348,18 @@ func (s recoveryScope) overviewLines(width int) []string {
 // lossRows says what's gone after the recovery.
 func (s recoveryScope) lossRows(plan recoveryPlan, now time.Time) []scopeRow {
 	var rows []scopeRow
+	if len(s.bareMetal.reinstalled) > 0 {
+		rows = append(rows, scopeRow{"Server disks", "everything. Every disk is wiped on " + serverNames(s.bareMetal.reinstalled)})
+	}
 	for _, restore := range plan.Databases {
 		rows = append(rows, scopeRow{restore.Instance, restore.goneAfterRebuild(now)})
+	}
+	for _, dump := range s.dumps {
+		text := fmt.Sprintf("changes after %s UTC (%s)", exactTime(dump.taken), ago(now.Sub(dump.taken)))
+		if s.volumes && dump.engine == engineMariaDB {
+			text = "changes after the Velero backup, or its newest dump"
+		}
+		rows = append(rows, scopeRow{dump.name, text})
 	}
 	for _, database := range s.unrestored {
 		text := "everything"
@@ -305,10 +371,7 @@ func (s recoveryScope) lossRows(plan recoveryPlan, now time.Time) []scopeRow {
 		}
 		rows = append(rows, scopeRow{database.name, text})
 	}
-	if s.volumes {
-		return append(rows, scopeRow{"Other disks", "changes after the newest Velero backup"})
-	}
-	return append(rows, scopeRow{"Other disks", "everything"})
+	return append(append(rows, s.lossRow(plan, now)), s.fileCopyRows(plan)...)
 }
 
 // goneAfterRebuild is what a database misses in the rebuilt cluster.
@@ -336,19 +399,36 @@ func (s recoveryScope) steps(plan recoveryPlan, skipPRWorkflow bool) []string {
 	}
 
 	var steps []string
-	if len(plan.Databases) > 0 && !s.settingsMerged {
+	if len(s.bareMetal.reinstalled) > 0 {
+		steps = append(steps, "The bare-metal servers are restarted into Hetzner's rescue system, and their disks wiped")
+	}
+	if len(s.bareMetal.retired) > 0 {
+		steps = append(steps, "The replaced servers are restarted into it too, but keep their disks: "+
+			serverNames(s.bareMetal.retired)+". Cancel or wipe them: another restart would bring the old cluster back")
+	}
+	commits := plan.hasSettings() || s.reinstalled != ""
+	if commits && !s.settingsMerged {
 		steps = append(steps, merge+"the recovery settings")
 	}
-	steps = append(steps, "New servers are created, and their network and storage checked")
+	created := "New servers are created"
+	if s.reinstalled != "" {
+		created = "The servers are installed"
+	}
+	steps = append(steps, created+", and their network and storage checked")
 	steps = append(steps, merge+"the cluster's address, if it changed")
 	if s.volumes {
-		steps = append(steps, "The disks are restored from the newest Velero backup")
+		steps = append(steps, s.diskStep(plan))
 	}
 	steps = append(steps, "You update DNS, if the ingress IP changed")
-	if len(plan.Databases) == 0 {
-		return append(steps, "The apps start")
+	apps := "The apps start"
+	if len(plan.Databases) > 0 || len(s.dumps) > 0 {
+		apps += ", and the databases are restored"
 	}
-	return append(steps, "The apps start, and the databases are restored", merge+"the normal settings again")
+	steps = append(steps, apps)
+	if !commits {
+		return steps
+	}
+	return append(steps, merge+"the normal settings again")
 }
 
 // planLines is the plan, as the box before the confirm shows it.

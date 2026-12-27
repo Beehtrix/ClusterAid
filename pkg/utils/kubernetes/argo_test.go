@@ -613,6 +613,28 @@ func TestSyncAllArgoCDAppsOrderedSteps(t *testing.T) {
 		"traefik's hook must run before the remaining-apps loop")
 }
 
+// An App that's held back isn't synced later in the run either, and the others are.
+func TestSyncAllArgoCDAppsHoldsAnAppBack(t *testing.T) {
+	appList := &argoCDV1Alpha1.ApplicationList{}
+	for _, name := range []string{"graylog", "traefik"} {
+		appList.Items = append(appList.Items, argoCDV1Alpha1.Application{ObjectMeta: metaV1.ObjectMeta{Name: name}})
+	}
+	client := &fakeArgoCDAppClient{
+		listResponse: appList,
+		getResponses: []fakeGetResponse{{app: syncedApp()}},
+	}
+	mgr := NewArgoCDAppManager(client, nil)
+
+	err := mgr.syncAllArgoCDApps(context.Background(), true, []AppSyncStep{{
+		Name:       "graylog",
+		BeforeSync: func(context.Context) error { return ErrHoldApp },
+		AfterSync:  func(context.Context) error { t.Error("ran the after-sync hook"); return nil },
+	}})
+	require.NoError(t, err)
+	assert.NotContains(t, client.getAppNames, "graylog")
+	assert.Contains(t, client.getAppNames, "traefik")
+}
+
 func TestSyncArgoCDApp(t *testing.T) {
 	t.Parallel()
 

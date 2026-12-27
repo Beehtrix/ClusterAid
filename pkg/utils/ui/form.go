@@ -24,6 +24,11 @@ var formTheme = func() *huh.Theme {
 	theme := huh.ThemeCharm()
 	theme.Focused.Base = theme.Focused.Base.BorderForeground(lipgloss.Color("#F780E2"))
 
+	theme.Focused.SelectedPrefix = theme.Focused.SelectedPrefix.SetString("[x] ")
+	theme.Focused.UnselectedPrefix = theme.Focused.UnselectedPrefix.SetString("[ ] ")
+	theme.Blurred.SelectedPrefix = theme.Focused.SelectedPrefix
+	theme.Blurred.UnselectedPrefix = theme.Focused.UnselectedPrefix
+
 	dim := lipgloss.AdaptiveColor{Light: "250", Dark: "242"}
 	blurred := &theme.Blurred
 	blurred.Title = blurred.Title.Foreground(dim).Bold(false)

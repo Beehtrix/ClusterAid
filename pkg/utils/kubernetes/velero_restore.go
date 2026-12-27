@@ -4,6 +4,7 @@
 package kubernetes
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	veleroV1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
-	"github.com/vmware-tanzu/velero/pkg/label"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/utils/ptr"
@@ -53,23 +53,33 @@ var diskResources = []string{
 	"datauploads.velero.io",
 }
 
+// DiskBackup is the Velero backup the disks come from.
+type DiskBackup struct {
+	// Name is empty for the newest one the old cluster finished.
+	Name string
+	// Namespaces are the ones with a disk in the backup, or empty for all.
+	Namespaces []string
+}
+
 // RestoredDisks is what a Velero restore brought back.
 type RestoredDisks struct {
 	// Taken is when the backup was started. It's zero when there was no backup to restore.
 	Taken time.Time
 	// Incomplete is set when an earlier run stopped at a restore that left something out.
 	Incomplete bool
-	// FileBackups counts the disks backed up through their pods, which can't be restored without them.
-	FileBackups int
+	// FilesMissing names the disks that were copied file by file and aren't back. NoNodeAgent says it's
+	// because this cluster's Velero has no node agent.
+	FilesMissing []string
+	NoNodeAgent  bool
 }
 
-// RestoreDisks restores the disks in the old cluster's newest finished Velero backup, and waits
-// until they're back. Databases run by CloudNativePG are left out: they have their own backups.
-func RestoreDisks(ctx context.Context, clusterClient client.Client) (RestoredDisks, error) {
+// RestoreDisks restores the disks in the old cluster's Velero backup, and waits until they're back.
+// Databases run by CloudNativePG are left out: they have their own backups.
+func RestoreDisks(ctx context.Context, clusterClient client.Client, from DiskBackup) (RestoredDisks, error) {
 	bar := progress.FromCtx(ctx)
 
 	release := bar.InProgress("Waiting for Velero to read its backups")
-	backup, err := newestOldBackup(ctx, clusterClient)
+	backup, err := oldBackup(ctx, clusterClient, from.Name)
 	release()
 	if err != nil {
 		return RestoredDisks{}, err
@@ -80,30 +90,62 @@ func RestoreDisks(ctx context.Context, clusterClient client.Client) (RestoredDis
 	}
 
 	disks := RestoredDisks{Taken: backup.Status.StartTimestamp.Time}
-	disks.FileBackups, err = countFileBackups(ctx, clusterClient, backup.Name)
+	fileCopies, err := listFileCopies(ctx, clusterClient, backup.Name)
 	if err != nil {
 		return disks, err
 	}
+	receivable := fileCopies
+	if len(fileCopies) > 0 {
+		hasNodeAgent, err := nodeAgentRuns(ctx, clusterClient)
+		if err != nil {
+			return disks, err
+		}
+		if !hasNodeAgent {
+			disks.NoNodeAgent, receivable = true, nil
+		}
+	}
 
 	release = bar.InProgress("Restoring the disks from the Velero backup " + backup.Name)
-	disks.Incomplete, err = restoreDisksFrom(ctx, clusterClient, backup.Name)
-	release()
+	defer release()
+	from.Name = backup.Name
+	restore, incomplete, err := restoreDisksFrom(ctx, clusterClient, from, receivable)
+	disks.Incomplete = incomplete
 	if err != nil {
+		return disks, err
+	}
+	if disks.FilesMissing, err = missingFiles(ctx, clusterClient, restore.Name, fileCopies); err != nil {
 		return disks, err
 	}
 	bar.Substep("Restored the disks from the Velero backup " + backup.Name)
 	return disks, nil
 }
 
-// newestOldBackup waits until Velero has listed the bucket, and returns the newest finished backup
-// the old cluster made, or nil. This cluster's own backups, made after an earlier run set up the
-// storage location, hold nothing to go back to.
-func newestOldBackup(ctx context.Context, clusterClient client.Client) (*veleroV1.Backup, error) {
+// oldBackup waits until Velero has listed the bucket, and returns the backup of that name. Without a
+// name, it's the newest one, or nil when there is none.
+func oldBackup(ctx context.Context, clusterClient client.Client, name string) (*veleroV1.Backup, error) {
 	location, err := waitForBackupList(ctx, clusterClient)
 	if err != nil {
 		return nil, err
 	}
+	if name == "" {
+		return newestOldBackup(ctx, clusterClient, location)
+	}
 
+	backup := &veleroV1.Backup{}
+	if err := clusterClient.Get(ctx, client.ObjectKey{Namespace: constants.NamespaceVelero, Name: name}, backup); err != nil {
+		return nil, fmt.Errorf("finding the Velero backup %s in the new cluster: %w", name, err)
+	}
+	if backup.Status.StartTimestamp == nil {
+		return nil, fmt.Errorf("the Velero backup %s doesn't say when it was taken", name)
+	}
+	return backup, nil
+}
+
+// newestOldBackup returns the newest finished backup the old cluster made, or nil. This cluster's own
+// backups, made after an earlier run set up the storage location, hold nothing to go back to.
+func newestOldBackup(
+	ctx context.Context, clusterClient client.Client, location *veleroV1.BackupStorageLocation,
+) (*veleroV1.Backup, error) {
 	backups := &veleroV1.BackupList{}
 	if err := clusterClient.List(ctx, backups, client.InNamespace(constants.NamespaceVelero)); err != nil {
 		return nil, fmt.Errorf("listing the Velero backups: %w", err)
@@ -165,38 +207,36 @@ func waitForBackupList(ctx context.Context, clusterClient client.Client) (*veler
 	return location, nil
 }
 
-// countFileBackups counts the disks Velero copied file by file from inside their pods.
-func countFileBackups(ctx context.Context, clusterClient client.Client, backupName string) (int, error) {
-	fileBackups := &veleroV1.PodVolumeBackupList{}
-	err := clusterClient.List(ctx, fileBackups, client.InNamespace(constants.NamespaceVelero),
-		client.MatchingLabels{veleroV1.BackupNameLabel: label.GetValidName(backupName)})
-	if err != nil {
-		return 0, fmt.Errorf("listing the file backups in %s: %w", backupName, err)
-	}
-	return len(fileBackups.Items), nil
-}
-
 // restoreDisksFrom restores the backup's disks, or carries on with the restore an earlier run
 // started. A restore that left something out is an error once: the next run accepts it.
-func restoreDisksFrom(ctx context.Context, clusterClient client.Client, backupName string) (incomplete bool, err error) {
-	restore, err := newestRestoreOf(ctx, clusterClient, backupName)
+func restoreDisksFrom(
+	ctx context.Context, clusterClient client.Client, from DiskBackup, fileCopies []veleroV1.PodVolumeBackup,
+) (restore *veleroV1.Restore, incomplete bool, err error) {
+	restore, err = newestRestoreOf(ctx, clusterClient, from.Name)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	if restore != nil && restore.Status.Phase == veleroV1.RestorePhasePartiallyFailed {
-		return true, nil
+		return restore, true, removeRestoredPods(ctx, clusterClient, restore)
 	}
 	if restore == nil || restoreFailed(restore.Status.Phase) {
-		restore, err = createDiskRestore(ctx, clusterClient, backupName, restore != nil)
+		again := restore != nil
+		if again {
+			// Velero skips a pod that exists, and the files that go into it.
+			if err := removeRestoredPods(ctx, clusterClient, restore); err != nil {
+				return nil, false, err
+			}
+		}
+		restore, err = createDiskRestore(ctx, clusterClient, from, fileCopies, again)
 		if err != nil {
-			return false, err
+			return nil, false, err
 		}
 	}
 
 	if err := waitForRestore(ctx, clusterClient, restore); err != nil {
-		return false, err
+		return nil, false, err
 	}
-	return false, restoreProblem(restore)
+	return restore, false, errors.Join(restoreProblem(restore), removeRestoredPods(ctx, clusterClient, restore))
 }
 
 func newestRestoreOf(ctx context.Context, clusterClient client.Client, backupName string) (*veleroV1.Restore, error) {
@@ -219,22 +259,30 @@ func newestRestoreOf(ctx context.Context, clusterClient client.Client, backupNam
 }
 
 func createDiskRestore(
-	ctx context.Context, clusterClient client.Client, backupName string, again bool,
+	ctx context.Context, clusterClient client.Client, from DiskBackup, fileCopies []veleroV1.PodVolumeBackup, again bool,
 ) (*veleroV1.Restore, error) {
-	name := backupName
+	name := from.Name
 	if again {
-		name = fmt.Sprintf("%s-%d", backupName, time.Now().Unix())
+		name = fmt.Sprintf("%s-%d", from.Name, time.Now().Unix())
 	}
 	restore := &veleroV1.Restore{
 		ObjectMeta: metaV1.ObjectMeta{Name: name, Namespace: constants.NamespaceVelero},
 		Spec: veleroV1.RestoreSpec{
-			BackupName:        backupName,
-			RestorePVs:        ptr.To(true),
-			IncludedResources: diskResources,
+			BackupName:         from.Name,
+			IncludedNamespaces: from.Namespaces,
+			// Storage classes and native snapshots' volumes come back too when namespaces are named.
+			IncludeClusterResources: ptr.To(true),
+			RestorePVs:              ptr.To(true),
+			IncludedResources:       diskResources,
 			LabelSelector: &metaV1.LabelSelector{MatchExpressions: []metaV1.LabelSelectorRequirement{
 				{Key: cnpgClusterLabel, Operator: metaV1.LabelSelectorOpDoesNotExist},
 			}},
 		},
+	}
+	if len(fileCopies) > 0 {
+		if err := addFileCopies(ctx, clusterClient, restore, fileCopies); err != nil {
+			return nil, err
+		}
 	}
 	if err := clusterClient.Create(ctx, restore); err != nil {
 		return nil, fmt.Errorf("creating the Velero restore %s: %w", name, err)
@@ -255,7 +303,13 @@ func waitForRestore(ctx context.Context, clusterClient client.Client, restore *v
 			slog.WarnContext(ctx, "Couldn't read the Velero restore. Trying again", logger.Error(lastErr))
 			return false, nil
 		}
-		if text := restoreNote(restore.Status); text != note {
+		text := restoreNote(restore.Status)
+		if restoresFiles(restore) {
+			// Only a note, so an error can wait for the end of the restore.
+			fileRestores, _ := listFileRestores(ctx, clusterClient, restore.Name)
+			text = cmp.Or(fileRestoreNote(fileRestores), text)
+		}
+		if text != note {
 			note = text
 			clearNote = progress.Note(ctx, note)
 		}

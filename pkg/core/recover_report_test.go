@@ -117,10 +117,10 @@ func TestRebuildReport(t *testing.T) {
 		assert.Contains(t, rendered(t, rebuildReport(scope, run, time.Hour, "")), "no backup, so they started empty",
 			"Velero had none")
 
-		scope.disks = kubernetes.RestoredDisks{Taken: time.Now(), Incomplete: true, FileBackups: 2}
+		scope.disks = kubernetes.RestoredDisks{Taken: time.Now(), Incomplete: true, FilesMissing: []string{"grafana/data", "shop/files"}}
 		got := rendered(t, rebuildReport(scope, run, time.Hour, ""))
 		assert.Contains(t, got, "some are missing")
-		assert.Contains(t, got, "2 disks copied file by file")
+		assert.Contains(t, got, "grafana/data, shop/files")
 		assert.NotContains(t, got, "✓ from the Velero")
 	})
 }
@@ -131,7 +131,7 @@ func TestInPlaceReport(t *testing.T) {
 		run.plan.Databases = run.plan.Databases[:1]
 		got := rendered(t, inPlaceReport(run, nil, 14*time.Minute))
 		for _, want := range []string{
-			"✓ Restored in 14m ", "keycloak  ✓ back to 26 Dec 11:46 UTC or later", "netbird   left as it was",
+			"✓ Restored in 14m ", "keycloak  ✓ back to 26 Dec 11:46 UTC or later", "Others    left as they were",
 			"check that your users are there", "keycloakx as OutOfSync", "backup status",
 		} {
 			assert.Contains(t, got, want)

@@ -34,14 +34,15 @@ func TestRecoverKindQuestion(t *testing.T) {
 	}
 	restore := "Databases only      on the running cluster"
 	rebuild := "The whole cluster   it's gone: rebuild it from backups"
+	controlPlane := "  The control plane   etcd has no quorum, the workers are fine"
 	drill := "  Nothing, just test  try the backups on a throwaway copy"
 
 	for _, test := range []struct {
 		clusterAnswers bool
 		want           []string
 	}{
-		{true, []string{"What do you want to recover?   (the cluster answers)", "> " + restore, "  " + rebuild, drill}},
-		{false, []string{"What do you want to recover?   (the cluster doesn't answer)", "> " + rebuild, "  " + restore, drill}},
+		{true, []string{"What do you want to recover?   (the cluster answers)", "> " + restore, "  " + rebuild, controlPlane, drill}},
+		{false, []string{"What do you want to recover?   (the cluster doesn't answer)", "> " + rebuild, controlPlane, "  " + restore, drill}},
 	} {
 		got := view(test.clusterAnswers, recoverKindChoices())
 		t.Log("\n" + got)
@@ -84,7 +85,7 @@ func TestChooseRecoverKind(t *testing.T) {
 		kind, refusal := chooseRecoverKind(context.Background(), RecoverClusterArgs{})
 		assert.Empty(t, refusal)
 		assert.Equal(t, recoverKindRestoreInPlace, kind)
-		assert.Len(t, (*asked)[0], 3)
+		assert.Len(t, (*asked)[0], 4)
 	})
 
 	t.Run("--yes stays disaster recovery", func(t *testing.T) {
@@ -95,12 +96,12 @@ func TestChooseRecoverKind(t *testing.T) {
 		assert.Empty(t, *asked)
 	})
 
-	t.Run("nothing to choose without database backups", func(t *testing.T) {
+	t.Run("an app may have database backups when ClusterAid's own don't", func(t *testing.T) {
 		asked := setUp(t)
 		config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups = nil
 		kind, _ := chooseRecoverKind(context.Background(), RecoverClusterArgs{})
-		assert.Equal(t, recoverKindDisasterRecovery, kind)
-		assert.Empty(t, *asked)
+		assert.Equal(t, recoverKindRestoreInPlace, kind)
+		assert.Len(t, *asked, 1)
 	})
 
 	t.Run("offers only what works on the provider", func(t *testing.T) {
@@ -125,7 +126,7 @@ func TestChooseRecoverKind(t *testing.T) {
 	t.Run("refuses an unknown --kind", func(t *testing.T) {
 		setUp(t)
 		_, refusal := chooseRecoverKind(context.Background(), RecoverClusterArgs{Kind: "rebuild"})
-		assert.Contains(t, refusal, "disaster-recovery, restore-in-place or drill")
+		assert.Contains(t, refusal, "disaster-recovery, control-plane, restore-in-place or drill")
 	})
 
 	t.Run("refuses a restore in place on Local", func(t *testing.T) {
@@ -145,13 +146,20 @@ func TestChooseRecoverKind(t *testing.T) {
 	})
 }
 
-// Managed control planes can restore databases in place, but not be rebuilt.
+// Both can restore databases in place. EKS can be rebuilt too, but AKS has no backups to rebuild from.
 func TestRecoverKindsOnManagedControlPlanes(t *testing.T) {
 	setUpDatabaseRecoverTest(t, constants.OldestDatabaseRecoveryKubeAidVersion)
 	globals.CloudProviderName = constants.CloudProviderAWS
 	config.ParsedGeneralConfig.Cloud.AWS = &config.AWSConfig{EKS: true}
 
-	assert.Contains(t, recoverRefusal(), "EKS")
+	assert.Empty(t, recoverRefusal())
+	assert.Empty(t, restoreInPlaceRefusal())
+
+	globals.CloudProviderName = constants.CloudProviderAzure
+	config.ParsedGeneralConfig.Cloud.AWS = nil
+	config.ParsedGeneralConfig.Cloud.Azure = &config.AzureConfig{AKS: true}
+	assert.Contains(t, recoverRefusal(), "can't set them up on AKS yet")
+	assert.Contains(t, recoverRefusal(), "Nothing was changed")
 	assert.Empty(t, restoreInPlaceRefusal())
 }
 

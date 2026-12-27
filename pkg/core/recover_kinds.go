@@ -29,6 +29,7 @@ type recoverKind string
 const (
 	recoverKindDisasterRecovery recoverKind = "disaster-recovery"
 	recoverKindRestoreInPlace   recoverKind = "restore-in-place"
+	recoverKindControlPlane     recoverKind = "control-plane"
 	recoverKindDrill            recoverKind = "drill"
 )
 
@@ -50,6 +51,10 @@ func recoverKindChoices() []recoverKindChoice {
 		{
 			kind: recoverKindDisasterRecovery, name: "The whole cluster",
 			detail: "it's gone: rebuild it from backups", refusal: recoverRefusal,
+		},
+		{
+			kind: recoverKindControlPlane, name: "The control plane",
+			detail: "etcd has no quorum, the workers are fine", refusal: controlPlaneRefusal,
 		},
 		{
 			kind: recoverKindRestoreInPlace, name: "Databases only",
@@ -168,10 +173,6 @@ func recoverKindQuestion(offered []recoverKindChoice, clusterAnswers bool, picke
 func restoreInPlaceRefusal() string {
 	if globals.CloudProviderName == constants.CloudProviderLocal {
 		return "Restore in place doesn't support local clusters. Nothing was changed."
-	}
-	if len(backedUpDatabases()) == 0 {
-		return "This cluster has no database to restore in place: general.yaml sets no " +
-			"cloud.disasterRecovery.databaseBackups, or ClusterAid set up no Keycloak or NetBird here. Nothing was changed."
 	}
 	return ""
 }

@@ -109,6 +109,6 @@ func TestRecoveryScreens(t *testing.T) {
 		assert.Contains(t, box, "Other disks  changes after the newest Velero backup")
 		assert.Contains(t, box, "1. New servers are created")
 		assert.NotContains(t, box, "databases")
-		assert.Contains(t, strings.Join(scope.overviewLines(0), "\n"), "Other disks  from the newest Velero backup")
+		assert.Contains(t, strings.Join(scope.overviewLines(0), "\n"), "Other disks  from a Velero backup")
 	})
 }

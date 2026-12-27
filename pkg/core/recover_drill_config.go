@@ -33,7 +33,7 @@ func drillConfig(live *config.GeneralConfig, plan drillPlan) *config.GeneralConf
 	forks := live.Forks
 	forks.KubeaidConfigFork.Directory = plan.Name
 
-	return &config.GeneralConfig{
+	drill := &config.GeneralConfig{
 		Git:   live.Git,
 		Forks: forks,
 		Cluster: config.ClusterConfig{
@@ -66,6 +66,10 @@ func drillConfig(live *config.GeneralConfig, plan drillPlan) *config.GeneralConf
 			NodeGroups: config.HetznerNodeGroups{HCloud: []config.HCloudAutoScalableNodeGroup{plan.worker}},
 		}},
 	}
+	if plan.apps != nil {
+		drill.Cluster.ACMEDNS01 = &config.ACMEDNS01Config{Provider: "cloudflare", DNSZones: []string{plan.apps.zone}}
+	}
+	return drill
 }
 
 // drillWorker is one server like the live cluster's first cloud worker, or like its control plane

@@ -211,7 +211,7 @@ clusteraid [command] [flags]
 | `devenv create` | Create the local K3D management cluster |
 | `cluster bootstrap` | Bootstrap a new Kubernetes cluster |
 | `cluster upgrade` | Upgrade a cluster to the Kubernetes version and machine images in `general.yaml` |
-| `cluster recover` | Rebuild a cluster from its backups, restore some Postgres databases of a running one, or test the backups in a throwaway copy. Asks for the cluster and what to recover; or use `--cluster-name` and `--kind disaster-recovery`, `restore-in-place` or `drill` (see [Recovery drill](docs/operations/recovery-drill.md)) |
+| `cluster recover` | Rebuild a cluster from its backups, bring back a control plane whose etcd lost its quorum, restore some Postgres databases of a running one, or test the backups in a throwaway copy. Asks for the cluster and what to recover; or use `--cluster-name` and `--kind disaster-recovery`, `control-plane`, `restore-in-place` or `drill` (see [Rebuild a cluster](docs/operations/rebuild-a-cluster.md), [Recover the control plane](docs/operations/recover-control-plane.md) and [Recovery drill](docs/operations/recovery-drill.md)) |
 | `cluster status` | Show the nodes, Argo CD apps (synced and healthy), certificates and kubeconfig path (`-o json` for JSON) |
 | `cluster test` | Run Cilium connectivity tests against a cluster (needs `cilium-cli`) |
 | `cluster sync` | Bare metal (KubeOne) only: bring a cluster in line with `general.yaml`, without changing the Kubernetes version |
@@ -231,12 +231,12 @@ clusteraid [command] [flags]
 ## Cloud providers
 
 Recover in this table is rebuilding the cluster. Restoring databases of a running cluster doesn't depend on the
-provider: it needs `cloud.disasterRecovery.databaseBackups` in `general.yaml`, and isn't there for Local.
+provider: it finds each app's Postgres and its backups in kubeaid-config. It isn't there for Local.
 
 | Provider | Bootstrap | Upgrade | Recover | Delete |
 |---|---|---|---|---|
 | AWS | Yes | Yes | Yes | Yes |
-| AWS EKS (managed) | Yes | GitOps¹ | No² | Yes |
+| AWS EKS (managed) | Yes | GitOps¹ | WIP | Yes |
 | Azure | Yes | Yes | Yes | Yes |
 | Azure AKS (managed) | Yes | GitOps¹ | No² | Yes |
 | Hetzner Cloud | Yes | WIP | WIP | Yes |
@@ -252,8 +252,7 @@ WIP: in progress, not ready for general use yet.
 `kubeaid-config` repository instead, and CAPA or CAPZ upgrades the control plane and rolls the node groups or
 agent pools.
 
-² `cluster recover` can't rebuild clusters with managed control planes yet. Bootstrap again and restore from the
-Velero backup by hand.
+² An AKS cluster has no backups to rebuild from: ClusterAid can't set them up there yet.
 
 ³ With `cluster delete management`, because for the local provider the K3D cluster is the cluster.
 

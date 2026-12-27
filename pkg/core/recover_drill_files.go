@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -66,8 +67,14 @@ const drillDatabasesFolder = "databases"
 // drillDatabase is one database the drill restores.
 type drillDatabase struct {
 	restore databaseRestore
-	backups DatabaseBackupValues
+	backups drillBackups
 	values  map[string]any
+}
+
+// drillBackups is where a database's backups are, and the keys the copy reads them with.
+type drillBackups struct {
+	endpoint, destination string
+	keys                  config.S3Credentials
 }
 
 func (d drillDatabase) appName() string { return "drill-" + d.restore.Instance }
@@ -104,8 +111,10 @@ func (r *drillRun) prepareFiles(ctx context.Context, auth transport.AuthMethod) 
 	}
 
 	liveDir := path.Join(utils.GetKubeAidConfigDir(), "k8s", r.live.Forks.KubeaidConfigFork.Directory)
+	repos := clusterAppRepos()
+	repos.clusterDir = liveDir
 	var err error
-	if r.databases, err = drillDatabases(r.plan, r.live, utils.GetKubeAidDir(), liveDir); err != nil {
+	if r.databases, err = drillDatabases(ctx, r.plan, r.live, repos); err != nil {
 		return err
 	}
 	bar.Substep("Read the databases' settings")
@@ -126,37 +135,49 @@ func (r *drillRun) checkBranchIsFree(ctx context.Context, auth transport.AuthMet
 
 // drillDatabases builds each restored database's chart values: the app chart's defaults, then what the
 // live folder sets, then the drill's own settings.
-func drillDatabases(plan drillPlan, live *config.GeneralConfig, kubeAidDir, liveDir string) ([]drillDatabase, error) {
-	backups := live.Cloud.DisasterRecovery.DatabaseBackups
+func drillDatabases(ctx context.Context, plan drillPlan, live *config.GeneralConfig, repos appRepos) ([]drillDatabase, error) {
 	var databases []drillDatabase
 	for _, restore := range plan.restores() {
-		valuesFile := appValuesFile(restore.database)
-		app := strings.TrimSuffix(strings.TrimPrefix(path.Base(valuesFile), "values-"), ".yaml")
-		defaults, err := readPostgresValues(path.Join(kubeAidDir, "argocd-helm-charts", app, "values.yaml"))
+		settings, err := livePostgresValues(ctx, restore.database, repos)
 		if err != nil {
 			return nil, err
 		}
-		set, err := readPostgresValues(path.Join(liveDir, valuesFile))
+		values, err := drillPostgresValues(restore, settings)
 		if err != nil {
 			return nil, err
 		}
-		values, err := drillPostgresValues(restore, chartutil.CoalesceTables(set, defaults))
-		if err != nil {
-			return nil, err
+		if plan.apps != nil {
+			// The apps log in with it, so the restored database needs the same one.
+			if login, found := plan.apps.databaseLogins[restore.Instance]; found {
+				table(values, "global", "postgresql")["existingSecret"] = login.name
+			}
 		}
+		bucket := drillBucketIn(live, restore.database)
 		databases = append(databases, drillDatabase{
 			restore: restore,
 			values:  values,
-			backups: DatabaseBackupValues{
-				Instance:        restore.Instance,
-				Endpoint:        backups.Endpoint,
-				Bucket:          backups.BucketName,
-				AccessKeyID:     plan.keys.AccessKeyID,
-				SecretAccessKey: plan.keys.SecretAccessKey,
+			backups: drillBackups{
+				endpoint: bucket.endpoint, destination: drillDestination(live, restore.database), keys: plan.keys[bucket],
 			},
 		})
 	}
 	return databases, nil
+}
+
+// livePostgresValues are the settings the live cluster's app gives its Postgres.
+func livePostgresValues(ctx context.Context, database backedUpDatabase, repos appRepos) (map[string]any, error) {
+	if database.App != "" {
+		return appPostgresValues(ctx, database.App, repos)
+	}
+	defaults, err := readPostgresValues(path.Join(repos.kubeAidDir, "argocd-helm-charts", databaseApp(database), "values.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	set, err := readPostgresValues(path.Join(repos.clusterDir, appValuesFile(database)))
+	if err != nil {
+		return nil, err
+	}
+	return chartutil.CoalesceTables(set, defaults), nil
 }
 
 func readPostgresValues(file string) (map[string]any, error) {
@@ -297,6 +318,9 @@ func (r *drillRun) render(ctx context.Context, clusterDir string) error {
 	if config.ParsedGeneralConfig.Cluster.ArgoCD.DeployKeys.Kubeaid != nil {
 		secretNames = append([]string{constants.KubeaidDeployKeySecretTemplateName}, secretNames...)
 	}
+	if r.plan.apps != nil {
+		secretNames = append(slices.Clone(secretNames), constants.CertManagerCloudflareAPITokenSecretTemplateName)
+	}
 	for _, name := range secretNames {
 		plaintext := templates.ParseAndExecuteTemplate(ctx, &KubeaidConfigFileTemplates, path.Join("templates", name), values)
 		if err := sealDrillSecret(ctx, path.Join(clusterDir, strings.TrimSuffix(name, ".tmpl")), plaintext); err != nil {
@@ -309,7 +333,10 @@ func (r *drillRun) render(ctx context.Context, clusterDir string) error {
 			return err
 		}
 	}
-	return nil
+	if r.plan.apps == nil {
+		return nil
+	}
+	return r.renderApps(ctx, clusterDir)
 }
 
 // renderDatabase writes an app that has kubeaid-addons' Cluster, and beside it the ObjectStore and the
@@ -318,53 +345,35 @@ func (r *drillRun) renderDatabase(ctx context.Context, clusterDir string, databa
 	instance := database.restore.Instance
 	valuesFile := database.valuesFile()
 	folder := path.Join(drillDatabasesFolder, instance)
-	drillFolder := path.Join("k8s", r.plan.Name)
-	forks := config.ParsedGeneralConfig.Forks
 	syncFirst := map[string]any{"argocd.argoproj.io/sync-wave": "-1"}
 
 	if err := writeYAML(path.Join(clusterDir, valuesFile), database.values); err != nil {
 		return err
 	}
-	if err := writeYAML(path.Join(clusterDir, "argocd-apps/templates", database.appName()+".yaml"), map[string]any{
-		"apiVersion": "argoproj.io/v1alpha1",
-		"kind":       "Application",
-		"metadata": map[string]any{
-			"name":      database.appName(),
-			"namespace": constants.NamespaceArgoCD,
-			"labels": map[string]any{
-				"kubeaid.io/version":    forks.KubeaidFork.Version,
-				"kubeaid.io/managed-by": "kubeaid",
-			},
-		},
-		"spec": map[string]any{
-			"project":     constants.ArgoCDProjectKubeAid,
-			"destination": map[string]any{"server": "https://kubernetes.default.svc", "namespace": database.restore.database.namespace},
-			"sources": []any{
-				map[string]any{
-					"repoURL": forks.KubeaidFork.URL, "path": "argocd-helm-charts/kubeaid-addons", "targetRevision": forks.KubeaidFork.Version,
-					"helm": map[string]any{"valueFiles": []any{"$values/" + path.Join(drillFolder, valuesFile)}},
-				},
-				map[string]any{"repoURL": forks.KubeaidConfigFork.URL, "targetRevision": r.plan.Branch, "ref": "values"},
-				map[string]any{"repoURL": forks.KubeaidConfigFork.URL, "targetRevision": r.plan.Branch, "path": path.Join(drillFolder, folder)},
-			},
-			"syncPolicy": map[string]any{"syncOptions": []any{"CreateNamespace=true"}},
-		},
-	}); err != nil {
+	sources := append(r.chartSources("kubeaid-addons", valuesFile), r.folderSource(folder))
+	if err := r.writeApp(clusterDir, database.appName(), database.restore.database.namespace, sources); err != nil {
 		return err
+	}
+	if r.plan.apps != nil {
+		if login, found := r.plan.apps.databaseLogins[instance]; found {
+			if err := sealSecret(ctx, path.Join(clusterDir, folder, "login.yaml"), login); err != nil {
+				return err
+			}
+		}
 	}
 
 	// The names kubeaid-addons' recovery refers to. Without a retentionPolicy, nothing expires a backup.
 	credentials := instance + "-pgsql-backup-creds"
 	configuration := map[string]any{
-		"destinationPath": database.backups.DestinationPath(),
+		"destinationPath": database.backups.destination,
 		"s3Credentials": map[string]any{
 			"accessKeyId":     map[string]any{"name": credentials, "key": "ACCESS_KEY_ID"},
 			"secretAccessKey": map[string]any{"name": credentials, "key": "ACCESS_SECRET_KEY"},
 		},
 		"wal": map[string]any{"compression": "gzip", "encryption": "AES256", "maxParallel": 8},
 	}
-	if database.backups.Endpoint != "" {
-		configuration["endpointURL"] = database.backups.Endpoint
+	if database.backups.endpoint != "" {
+		configuration["endpointURL"] = database.backups.endpoint
 	}
 	if err := writeYAML(path.Join(clusterDir, folder, "object-store.yaml"), map[string]any{
 		"apiVersion": "barmancloud.cnpg.io/v1",
@@ -381,8 +390,8 @@ func (r *drillRun) renderDatabase(ctx context.Context, clusterDir string, databa
 		"metadata":   map[string]any{"name": credentials, "namespace": database.restore.database.namespace},
 		"type":       "Opaque",
 		"stringData": map[string]any{
-			"ACCESS_KEY_ID":     database.backups.AccessKeyID,
-			"ACCESS_SECRET_KEY": database.backups.SecretAccessKey,
+			"ACCESS_KEY_ID":     database.backups.keys.AccessKeyID,
+			"ACCESS_SECRET_KEY": database.backups.keys.SecretAccessKey,
 		},
 	})
 	if err != nil {

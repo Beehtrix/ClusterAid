@@ -53,7 +53,7 @@ func recordReadiness(t *testing.T, fail string, failure error) *[]string {
 	waitForStorageClassesFn = func(_ context.Context, _ client.Client, names []string) error {
 		return step(fmt.Sprintf("classes %q", names))
 	}
-	restoreDisksFn = func(context.Context, client.Client) (kubernetes.RestoredDisks, error) {
+	restoreDisksFn = func(context.Context, client.Client, kubernetes.DiskBackup) (kubernetes.RestoredDisks, error) {
 		return kubernetes.RestoredDisks{Taken: time.Now()}, step("disks")
 	}
 	return steps
@@ -148,10 +148,7 @@ func TestRecoverClusterStopsWhenNotReady(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			messages, bootstraps := setUpRecoverTest(t, constants.CloudProviderAWS)
-			useConfigRepo(t)
-			withDisasterRecovery(constants.OldestDatabaseRecoveryKubeAidVersion)
-			config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackupsBucketName = "demo-velero"
+			messages, bootstraps, _ := setUpVolumesTest(t, kubernetes.VeleroBackup{Name: "nightly", Taken: time.Now()})
 			recordReadiness(t, tc.fail, tc.failure)
 
 			report := runStopping(t, messages, func() {

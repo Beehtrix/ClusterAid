@@ -25,6 +25,8 @@ const (
 	engineMongoDB    = "MongoDB"
 	engineOpenSearch = "OpenSearch"
 
+	kindApplication = "Application"
+
 	kindObjectStore = "ObjectStore"
 )
 
@@ -49,8 +51,12 @@ type foundDatabase struct {
 
 // foundData is what the apps keep outside git, apart from the databases ClusterAid sets up itself.
 type foundData struct {
-	databases  []foundDatabase
-	unrestored []unrestoredDatabase
+	databases []foundDatabase
+	// dumps are the databases that are loaded from a dump, and dumpFolders counts the backup jobs
+	// that write to each folder.
+	dumps       []dumpedDatabase
+	dumpFolders map[string]int
+	unrestored  []unrestoredDatabase
 	// inBuckets are apps that keep their data in a bucket of their own.
 	inBuckets []string
 	// unread are apps whose charts couldn't be read.
@@ -80,7 +86,7 @@ func findData(ctx context.Context, repos appRepos) (foundData, error) {
 			return foundData{}, fmt.Errorf("looking for %s's databases: %w", app.Name, err)
 		}
 	}
-	data.listSharedNames()
+	data.listShared()
 	return data, nil
 }
 
@@ -90,6 +96,7 @@ func (d *foundData) add(
 	setUpByClusterAid := slices.ContainsFunc(clusterDatabases(), func(known backedUpDatabase) bool {
 		return databaseApp(known) == app.Name
 	})
+	d.countDumpFolders(objects)
 	for i := range objects {
 		object := &objects[i]
 		switch object.GetKind() + "." + object.GroupVersionKind().Group {
@@ -101,18 +108,23 @@ func (d *foundData) add(
 				return err
 			}
 		case "MariaDB.k8s.mariadb.com":
-			d.unrestored = append(d.unrestored, unrestoredDatabase{
-				name: object.GetName(), engine: engineMariaDB, backedUp: mariaDBBackedUp(object.GetName(), objects),
-			})
+			dump, why, backedUp := mariaDBDump(object, objects)
+			if !backedUp {
+				d.unrestored = append(d.unrestored, unrestoredDatabase{name: object.GetName(), engine: engineMariaDB})
+				continue
+			}
+			d.addDump(app, object, object.GetName(), engineMariaDB, dump, why)
 		case "MongoDBCommunity.mongodbcommunity.mongodb.com":
-			d.unrestored = append(d.unrestored, unrestoredDatabase{
-				name: object.GetName(), engine: engineMongoDB, backedUp: hasCronJob(objects, object.GetName()+"-backup"),
-			})
+			pod := backupPodOf(objects, object.GetName()+"-backup")
+			if pod == nil {
+				d.unrestored = append(d.unrestored, unrestoredDatabase{name: object.GetName(), engine: engineMongoDB})
+				continue
+			}
+			dump, why := mongoDump(object, pod)
+			d.addDump(app, object, object.GetName(), engineMongoDB, dump, why)
 		case "StatefulSet.apps":
 			if object.GetLabels()["app.kubernetes.io/name"] == "opensearch" {
-				d.addOnce(unrestoredDatabase{
-					name: app.Name, engine: engineOpenSearch, backedUp: hasCronJob(objects, "opensearch-s3-snapshot-create"),
-				})
+				d.addOpenSearch(app, object, objects)
 			}
 		case "ConfigMap.", "Secret.":
 			if keepsLogsInBucket(object) && !slices.Contains(d.inBuckets, app.Name) {
@@ -123,10 +135,25 @@ func (d *foundData) add(
 	return nil
 }
 
-func (d *foundData) addOnce(database unrestoredDatabase) {
-	if !slices.Contains(d.unrestored, database) {
-		d.unrestored = append(d.unrestored, database)
+// addOpenSearch lists an app's OpenSearch once, however many StatefulSets it has.
+func (d *foundData) addOpenSearch(
+	app *argoCDV1Alpha1.Application, statefulSet *unstructured.Unstructured, objects []unstructured.Unstructured,
+) {
+	listed := slices.ContainsFunc(d.unrestored, func(database unrestoredDatabase) bool {
+		return database.name == app.Name && database.engine == engineOpenSearch
+	}) || slices.ContainsFunc(d.dumps, func(dump dumpedDatabase) bool {
+		return dump.app == app.Name && dump.engine == engineOpenSearch
+	})
+	if listed {
+		return
 	}
+	pod := backupPodOf(objects, openSearchBackupJob)
+	if pod == nil {
+		d.unrestored = append(d.unrestored, unrestoredDatabase{name: app.Name, engine: engineOpenSearch})
+		return
+	}
+	dump, why := openSearchDump(statefulSet, objects, pod)
+	d.addDump(app, statefulSet, app.Name, engineOpenSearch, dump, why)
 }
 
 func (d *foundData) addPostgres(
@@ -134,9 +161,14 @@ func (d *foundData) addPostgres(
 	objects []unstructured.Unstructured, repos appRepos,
 ) error {
 	backups, backedUp := postgresBackups(cluster, objects)
+	if pod := backupPodOf(objects, cluster.GetName()+"-logical-backup"); pod != nil && !backedUp {
+		dump, why := postgresDump(cluster.GetName(), pod)
+		d.addDump(app, cluster, strings.TrimSuffix(cluster.GetName(), "-pgsql"), enginePostgres, dump, why)
+		return nil
+	}
 	listed := unrestoredDatabase{
 		name: strings.TrimSuffix(cluster.GetName(), "-pgsql"), engine: enginePostgres,
-		backedUp: backedUp || hasCronJob(objects, cluster.GetName()+"-logical-backup"), backups: backups.String(),
+		backedUp: backedUp, backups: backups.String(),
 	}
 	found := foundDatabase{backedUpDatabase: backedUpDatabase{instance: listed.name, namespace: cluster.GetNamespace()}}
 	if found.namespace == "" {
@@ -144,7 +176,7 @@ func (d *foundData) addPostgres(
 	}
 	valuesFile, inClusterDir := lastValuesFile(app, repos)
 	revision, hasRevision := parseRevision(backups.server)
-	if !backedUp || !inClusterDir || !hasRevision || backups.bucket == "" {
+	if !backedUp || !inClusterDir || !hasRevision || backups.bucket == "" || cluster.GetName() != found.clusterName() {
 		d.unrestored = append(d.unrestored, listed)
 		return nil
 	}
@@ -166,17 +198,20 @@ func (d *foundData) addPostgres(
 	return nil
 }
 
-// listSharedNames only lists databases that share their name: the plan and the report go by it.
-func (d *foundData) listSharedNames() {
+// listShared only lists databases that share their name, which the plan and the report go by, or
+// their values file: one's restore settings would change the other too.
+func (d *foundData) listShared() {
 	count := map[string]int{}
 	for _, database := range clusterDatabases() {
 		count[database.instance]++
 	}
+	inFile := map[string]int{}
 	for _, database := range d.databases {
 		count[database.instance]++
+		inFile[database.ValuesFile]++
 	}
 	d.databases = slices.DeleteFunc(d.databases, func(database foundDatabase) bool {
-		if count[database.instance] == 1 {
+		if count[database.instance] == 1 && inFile[database.ValuesFile] == 1 {
 			return false
 		}
 		d.unrestored = append(d.unrestored, unrestoredDatabase{
@@ -185,6 +220,7 @@ func (d *foundData) listSharedNames() {
 		})
 		return true
 	})
+	d.listSharedDumps()
 }
 
 // postgresLocation is where a Postgres keeps its point-in-time backups.
@@ -301,22 +337,6 @@ func lastValuesFile(app *argoCDV1Alpha1.Application, repos appRepos) (string, bo
 		return relative, err == nil
 	}
 	return "", false
-}
-
-func mariaDBBackedUp(name string, objects []unstructured.Unstructured) bool {
-	return slices.ContainsFunc(objects, func(object unstructured.Unstructured) bool {
-		if object.GroupVersionKind().Group != "k8s.mariadb.com" || !strings.HasSuffix(object.GetKind(), "Backup") {
-			return false
-		}
-		of, _, _ := unstructured.NestedString(object.Object, "spec", "mariaDbRef", "name")
-		return of == name
-	})
-}
-
-func hasCronJob(objects []unstructured.Unstructured, name string) bool {
-	return slices.ContainsFunc(objects, func(object unstructured.Unstructured) bool {
-		return object.GetKind() == "CronJob" && object.GetName() == name
-	})
 }
 
 // keepsLogsInBucket reports whether the object is the config of a Loki that keeps its logs in a bucket.

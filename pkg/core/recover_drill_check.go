@@ -33,7 +33,10 @@ var drillCharts = []string{
 // refuses what isn't known to be isolated, so a template that changes later stops the drill instead of
 // reaching the live cluster.
 func checkDrillFiles(clusterDir string, plan drillPlan, live *config.GeneralConfig) error {
-	hostnames := liveHostnames(live)
+	hostnames, buckets := liveHostnames(live), liveBuckets(live)
+	for _, restore := range plan.restores() {
+		buckets = append(buckets, drillBucketIn(live, restore.database).name)
+	}
 	var problems []error
 	err := filepath.WalkDir(clusterDir, func(file string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
@@ -47,7 +50,7 @@ func checkDrillFiles(clusterDir string, plan drillPlan, live *config.GeneralConf
 		if err != nil {
 			return err
 		}
-		for _, problem := range drillFileProblems(filepath.ToSlash(name), content, plan, live, hostnames) {
+		for _, problem := range drillFileProblems(filepath.ToSlash(name), content, plan, live, hostnames, buckets) {
 			problems = append(problems, fmt.Errorf("%s %s", name, problem))
 		}
 		return nil
@@ -55,7 +58,12 @@ func checkDrillFiles(clusterDir string, plan drillPlan, live *config.GeneralConf
 	return errors.Join(err, errors.Join(problems...))
 }
 
-func drillFileProblems(name string, content []byte, plan drillPlan, live *config.GeneralConfig, hostnames []string) []string {
+func drillFileProblems(
+	name string, content []byte, plan drillPlan, live *config.GeneralConfig, hostnames, buckets []string,
+) []string {
+	if plan.apps != nil && isAppFile(name) {
+		return drillAppFileProblems(name, content, plan.apps)
+	}
 	var problems []string
 	text := string(content)
 	for _, hostname := range hostnames {
@@ -74,7 +82,7 @@ func drillFileProblems(name string, content []byte, plan drillPlan, live *config
 	kind, _ := object["kind"].(string)
 
 	if kind != kindObjectStore {
-		for _, bucket := range liveBuckets(live) {
+		for _, bucket := range buckets {
 			if containsHostname(text, bucket) {
 				problems = append(problems, "names the live bucket "+bucket)
 			}
@@ -86,10 +94,10 @@ func drillFileProblems(name string, content []byte, plan drillPlan, live *config
 		return problems
 	case kind == "Application" && path.Dir(name) == "argocd-apps/templates":
 		return append(problems, drillAppProblems(object, plan, live)...)
-	case kind == "SealedSecret" && !strings.HasPrefix(name, "argocd-apps/"):
+	case kind == kindSealedSecret && !strings.HasPrefix(name, "argocd-apps/"):
 		return problems
-	case kind == "ObjectStore" && strings.HasPrefix(name, drillDatabasesFolder+"/"):
-		return append(problems, objectStoreProblems(object, live)...)
+	case kind == kindObjectStore && strings.HasPrefix(name, drillDatabasesFolder+"/"):
+		return append(problems, objectStoreProblems(object, path.Base(path.Dir(name)), plan, live)...)
 	case kind == "" && path.Dir(name) == "argocd-apps" && strings.HasPrefix(path.Base(name), "values-"):
 		return append(problems, drillValuesProblems(path.Base(name), object, plan)...)
 	}
@@ -123,7 +131,7 @@ func drillAppProblems(app map[string]any, plan drillPlan, live *config.GeneralCo
 				problems = append(problems, "reads "+sourcePath+", not the drill's folder")
 			}
 		case live.Forks.KubeaidFork.URL:
-			if path.Dir(sourcePath) != "argocd-helm-charts" || !slices.Contains(drillCharts, path.Base(sourcePath)) {
+			if path.Dir(sourcePath) != "argocd-helm-charts" || !plan.mayInstall(path.Base(sourcePath)) {
 				problems = append(problems, "installs "+sourcePath)
 			}
 			valueFiles, _ := table(source, "helm")["valueFiles"].([]any)
@@ -142,7 +150,7 @@ func drillAppProblems(app map[string]any, plan drillPlan, live *config.GeneralCo
 	return problems
 }
 
-func objectStoreProblems(store map[string]any, live *config.GeneralConfig) []string {
+func objectStoreProblems(store map[string]any, instance string, plan drillPlan, live *config.GeneralConfig) []string {
 	spec := table(store, "spec")
 	var problems []string
 	for key := range spec {
@@ -152,7 +160,9 @@ func objectStoreProblems(store map[string]any, live *config.GeneralConfig) []str
 		}
 	}
 	destination, _ := table(spec, "configuration")["destinationPath"].(string)
-	if !strings.HasPrefix(destination, "s3://"+live.Cloud.DisasterRecovery.DatabaseBackups.BucketName+"/cnpg/") {
+	if !slices.ContainsFunc(plan.restores(), func(restore databaseRestore) bool {
+		return restore.Instance == instance && destination == drillDestination(live, restore.database)
+	}) {
 		problems = append(problems, "reads "+destination)
 	}
 	return problems
@@ -169,7 +179,9 @@ func drillValuesProblems(name string, values map[string]any, plan drillPlan) []s
 	case "values-argocd.yaml", "values-cluster-api-operator.yaml":
 
 	case "values-cert-manager.yaml":
-		refuse(values["issuer"] != nil, "orders certificates")
+		solvers := tables(table(values, "issuer")["solvers"])
+		refuse(values["issuer"] != nil && (plan.apps == nil || len(solvers) != 1 || !isOnly(solvers[0]["dnsZones"], plan.apps.zone)),
+			"orders certificates")
 
 	case "values-sealed-secrets.yaml":
 		refuse(values["backup"] != nil, "backs up the sealed-secrets keys")
@@ -190,6 +202,16 @@ func drillValuesProblems(name string, values map[string]any, plan drillPlan) []s
 		refuse(table(controlPlane, "hcloud")["floatingIPs"] != nil, "takes floating IPs")
 		refuse(table(controlPlane, "hcloud", "loadBalancer")["enabled"] != true, "has no load balancer of its own")
 
+	case "values-traefik.yaml":
+		service := table(values, "traefik", "service", "spec")
+		refuse(plan.apps == nil, "opens the apps")
+		refuse(service["type"] != "NodePort" || service["externalTrafficPolicy"] != "Local", "makes a load balancer")
+
+	case "values-external-dns.yaml":
+		dns := table(values, "external-dns")
+		refuse(plan.apps == nil || !isOnly(dns["domainFilters"], plan.apps.zone), "writes DNS outside the copy's zone")
+		refuse(dns["txtOwnerId"] != plan.Name, "has no owner ID of its own")
+
 	default:
 		instance := strings.TrimSuffix(strings.TrimPrefix(name, "values-drill-"), ".yaml")
 		postgres := table(values, "global", "postgresql")
@@ -201,6 +223,49 @@ func drillValuesProblems(name string, values map[string]any, plan drillPlan) []s
 		refuse(table(postgres, "logicalbackup")["enabled"] != false, "dumps the database")
 		refuse(table(postgres, "monitoring")["enablePodMonitor"] != false, "sets up monitoring")
 		refuse(table(postgres, "recover")["enabled"] != true, "doesn't restore the database")
+	}
+	return problems
+}
+
+func isOnly(list any, value string) bool {
+	items, _ := list.([]any)
+	return len(items) == 1 && items[0] == value
+}
+
+func (p drillPlan) mayInstall(chart string) bool {
+	return slices.Contains(drillCharts, chart) || (p.apps != nil && slices.Contains(drillInfraCharts, chart))
+}
+
+func isAppFile(name string) bool {
+	folder, _, _ := strings.Cut(name, "/")
+	return slices.Contains([]string{drillAppsFolder, drillNetworkFolder, drillDNSFolder}, folder)
+}
+
+// drillAppFileProblems checks a file of the apps once more as it's pushed.
+func drillAppFileProblems(name string, content []byte, apps *drillApps) []string {
+	objects, err := parseObjects(content)
+	if err != nil || len(objects) != 1 {
+		return []string{"isn't one manifest"}
+	}
+	object := &objects[0]
+	folder, _, _ := strings.Cut(name, "/")
+	expected := object.GetKind() == kindSealedSecret ||
+		(folder == drillNetworkFolder && object.GetKind() == "CiliumClusterwideNetworkPolicy") ||
+		(folder == drillAppsFolder && object.GetKind() != kindSecret && slices.Contains(startedKinds, object.GetKind()))
+	if !expected {
+		return []string{"has a " + object.GetKind()}
+	}
+	if folder == drillNetworkFolder {
+		// It names the hosts of the live buckets, which the databases read.
+		return nil
+	}
+	text, err := textWithoutImages(object)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	var problems []string
+	for _, left := range apps.marks.leftIn(text) {
+		problems = append(problems, "has "+left)
 	}
 	return problems
 }
@@ -244,6 +309,9 @@ func liveHostnames(live *config.GeneralConfig) []string {
 
 func liveBuckets(live *config.GeneralConfig) []string {
 	disasterRecovery := live.Cloud.DisasterRecovery
+	if disasterRecovery == nil {
+		return nil
+	}
 	buckets := []string{disasterRecovery.VeleroBackupsBucketName, disasterRecovery.SealedSecretsBackupsBucketName}
 	if disasterRecovery.DatabaseBackups != nil {
 		buckets = append(buckets, disasterRecovery.DatabaseBackups.BucketName)

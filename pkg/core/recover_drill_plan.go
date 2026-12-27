@@ -37,10 +37,20 @@ type drillPlan struct {
 
 	worker config.HCloudAutoScalableNodeGroup
 
-	// keys read the backups bucket from inside the copy. liveKeys is set when they're the live
-	// cluster's, which can also write.
-	keys     *config.S3Credentials
-	liveKeys bool
+	// notTested are the databases a drill can't restore, and unread the apps whose charts couldn't be
+	// read, so their databases aren't known.
+	notTested []unrestoredDatabase
+	unread    []string
+
+	// keys read each backups bucket from inside the copy. liveKeys is set when some are the live
+	// cluster's, which can also write. typedKeys names the buckets with keys the operator typed to
+	// read the backups.
+	keys      map[backupsBucket]config.S3Credentials
+	liveKeys  bool
+	typedKeys []string
+
+	// apps is what the copy runs besides its databases, or nil for databases only.
+	apps *drillApps
 }
 
 func (p drillPlan) k3dName() string { return constants.ManagementClusterNamePrefix + p.Name }
@@ -91,9 +101,9 @@ var (
 	}
 
 	// askDrillBucketKeys returns nil when the operator has no read-only keys.
-	askDrillBucketKeys = func() (*config.S3Credentials, error) {
+	askDrillBucketKeys = func(bucket string) (*config.S3Credentials, error) {
 		var id, secret string
-		if err := ui.NewForm(huh.NewGroup(drillKeysQuestions(&id, &secret)...)).Run(); err != nil {
+		if err := ui.NewForm(huh.NewGroup(drillKeysQuestions(bucket, &id, &secret)...)).Run(); err != nil {
 			return nil, err
 		}
 		keys := &config.S3Credentials{AccessKeyID: strings.TrimSpace(id), SecretAccessKey: strings.TrimSpace(secret)}
@@ -122,26 +132,22 @@ var (
 
 	// checkDrillBucketKeys reads each picked database's folder with the keys the copy gets.
 	checkDrillBucketKeys = func(ctx context.Context, plan drillPlan) error {
-		backups := config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups
-		client := awsServices.NewS3Client(awsServices.S3Location{
-			Endpoint:        backups.Endpoint,
-			Region:          backups.Region,
-			AccessKeyID:     plan.keys.AccessKeyID,
-			SecretAccessKey: plan.keys.SecretAccessKey,
-		})
-		return checkBackupsReadable(ctx, client, backups.BucketName, plan)
+		return checkBackupsReadable(ctx, drillBucketClient, plan)
 	}
 )
 
-func checkBackupsReadable(ctx context.Context, client awsServices.S3API, bucket string, plan drillPlan) error {
+func checkBackupsReadable(
+	ctx context.Context, clientOf func(backupsBucket, config.S3Credentials) awsServices.S3API, plan drillPlan,
+) error {
 	for _, restore := range plan.restores() {
-		folder := fmt.Sprintf("cnpg/%s/revision-%d/base/", restore.Instance, restore.FromRevision)
-		backups, err := readBaseBackups(ctx, client, bucket, folder)
+		bucket := drillBucket(restore.database)
+		folder := restore.database.backupFolder(restore.FromRevision) + "base/"
+		backups, err := readBaseBackups(ctx, clientOf(bucket, plan.keys[bucket]), bucket.name, folder)
 		if err != nil {
 			return err
 		}
 		if len(backups) == 0 {
-			return fmt.Errorf("they see no finished backup in %s", folder)
+			return fmt.Errorf("they see no finished backup in %s of the bucket %s", folder, bucket.name)
 		}
 	}
 	return nil
@@ -155,10 +161,10 @@ func drillNameQuestion(live string, name *string) *huh.Input {
 		Validate(func(value string) error { return checkDrillName(strings.TrimSpace(value), live) })
 }
 
-func drillKeysQuestions(id, secret *string) []huh.Field {
+func drillKeysQuestions(bucket string, id, secret *string) []huh.Field {
 	return []huh.Field{
 		huh.NewInput().
-			Title("Access key ID that can only read the backups bucket").
+			Title("Access key ID that can only read " + bucket).
 			Description("The copy gets it instead of the live keys, so it can't write\nto the live backups. Leave it empty if you have none.").
 			Value(id),
 		huh.NewInput().
@@ -191,6 +197,18 @@ func drillField(label, value string) string {
 	return ui.Hang(ui.Field(label, 11, ""), value, ui.BoxContentWidth())
 }
 
+// notTestedLines are the databases the drill says nothing about, each with why.
+func (p drillPlan) notTestedLines() []string {
+	var lines []string
+	if len(p.notTested) > 0 {
+		lines = append(lines, drillField("Not tested", notListedNames(p.notTested)))
+	}
+	if len(p.unread) > 0 {
+		lines = append(lines, drillField("Not read", strings.Join(p.unread, ", ")+": couldn't read their charts"))
+	}
+	return lines
+}
+
 // drillPlanLines is the plan, as the box before the confirm shows it.
 func drillPlanLines(plan drillPlan) []string {
 	lines := []string{
@@ -200,21 +218,32 @@ func drillPlanLines(plan drillPlan) []string {
 	for _, restore := range plan.Databases {
 		lines = append(lines, drillField(strings.ToUpper(restore.Instance), restore.describe()))
 	}
+	lines = append(lines, plan.notTestedLines()...)
 
 	disks := "1 disk"
 	if count := len(plan.restores()); count > 1 {
 		disks = fmt.Sprintf("%d disks", count)
 	}
-	holds := "the live Hetzner token"
+	holds := []string{"the live Hetzner token"}
 	if plan.liveKeys {
-		holds += " and the live bucket keys"
+		holds = append(holds, "the live bucket keys")
+	}
+	for _, bucket := range plan.typedKeys {
+		holds = append(holds, "your keys for "+bucket)
+	}
+	off := "apps, backups, DNS, certificates, alerts"
+	if plan.apps != nil {
+		off = "backups, alerts, the apps' outgoing traffic"
+		holds = append(holds, "the DNS token of the copy")
+		lines = append(lines, plan.apps.planLines()...)
+		disks += ", and the apps'"
 	}
 	return append(lines,
 		"",
 		drillField("Creates", "2 servers, 1 load balancer, "+disks),
 		drillField("Costs", "Hetzner bills them until you delete the drill"),
-		drillField("Off", "apps, backups, DNS, certificates, alerts"),
-		drillField("Holds", holds),
+		drillField("Off", off),
+		drillField("Holds", joinNames(holds)),
 		drillField("Open", "its API is on the internet, behind login,"),
 		drillField("", "and it holds a copy of the live data"),
 	)
@@ -291,14 +320,14 @@ func drillResultLines(plan drillPlan, results []drillResult) []string {
 			lines = append(lines, drillField(strings.ToUpper(restore.Instance), "left out, not tested"))
 		}
 	}
-	lines = append(lines, "")
+	lines = append(append(lines, plan.notTestedLines()...), "")
 
 	switch {
 	case len(restored) == 0:
 		return append(lines, "Find out what went wrong before you delete the drill.")
 	case len(restored) < len(results):
 		return append(lines,
-			"Postgres started from "+strings.Join(restored, " and ")+"'s backup only. The rows aren't",
+			"Postgres started for "+joinNames(restored)+" only. The rows aren't",
 			"checked. Find out what went wrong before you delete the drill.")
 	}
 	from := "the backup"
@@ -311,4 +340,46 @@ func drillResultLines(plan drillPlan, results []drillResult) []string {
 	return append(lines,
 		"Postgres started from "+from+". The rows aren't",
 		"checked: look at them before you delete the drill.")
+}
+
+// planLines are the apps the copy starts, the ones it doesn't, and who can open them.
+func (a *drillApps) planLines() []string {
+	var names []string
+	for _, app := range a.apps {
+		names = append(names, app.name)
+	}
+	lines := []string{"", drillField("Apps", joinNames(names))}
+	if len(a.leftOut) > 0 {
+		lines = append(lines, drillField("Left out", strings.Join(leftOutNames(a.leftOut), ", ")))
+	}
+	return append(lines,
+		drillField("Zone", a.zone+", with a real certificate per name"),
+		drillField("Opens for", a.operatorIP+" only, your address now"),
+	)
+}
+
+// drillAppLines is where each app of the copy answers, and what differs from the live one.
+func drillAppLines(plan drillPlan, results []drillAppResult) []string {
+	var lines []string
+	for _, result := range results {
+		name := strings.ToUpper(result.app.name)
+		if result.problem != "" {
+			lines = append(lines, drillField(name, "doesn't work: "+result.problem))
+			continue
+		}
+		where := "runs, with no name to open it by"
+		if len(result.app.hostnames) > 0 {
+			where = "https://" + strings.Join(result.app.hostnames, ", https://")
+		}
+		lines = append(lines, drillField(name, where))
+	}
+	if len(plan.apps.leftOut) > 0 {
+		lines = append(lines, drillField("Left out", strings.Join(leftOutNames(plan.apps.leftOut), ", ")))
+	}
+	return append(lines, "",
+		"Names stored inside a database don't change, like Keycloak's",
+		"redirect URLs, so a login can still go to a live name.",
+		"The apps' own disks started empty, and their outgoing",
+		"traffic is blocked. Deleting the drill leaves its records in",
+		plan.apps.zone+". Remove them on Cloudflare.")
 }

@@ -101,16 +101,22 @@ func (h *Hetzner) bootHBMSIntoRescue(
 		return nil
 	}
 
-	slog.InfoContext(hbmsCtx, "Booting Hetzner bare-metal server into rescue system")
+	return h.rebootIntoRescue(hbmsCtx, host.ServerID, address, fingerprint, privateKey)
+}
+
+// rebootIntoRescue restarts a server into the rescue system, whatever it runs now, and waits until it
+// answers over SSH.
+func (h *Hetzner) rebootIntoRescue(ctx context.Context, serverID, address, fingerprint, privateKey string) error {
+	slog.InfoContext(ctx, "Booting Hetzner bare-metal server into rescue system")
 
 	// Arm the rescue system, then hardware-reset the host so it actually boots
 	// into it — rescue is only armed for the next boot, so the reset is
 	// required, not optional.
-	if err := h.activateHRobotRescue(hbmsCtx, host.ServerID, fingerprint); err != nil {
-		return fmt.Errorf("server %s: %w", host.ServerID, err)
+	if err := h.activateHRobotRescue(ctx, serverID, fingerprint); err != nil {
+		return fmt.Errorf("server %s: %w", serverID, err)
 	}
-	if err := h.resetHBMS(hbmsCtx, host.ServerID); err != nil {
-		return fmt.Errorf("server %s: %w", host.ServerID, err)
+	if err := h.resetHBMS(ctx, serverID); err != nil {
+		return fmt.Errorf("server %s: %w", serverID, err)
 	}
 
 	// Any pooled connection now points at an OS that is being reset out from
@@ -123,13 +129,13 @@ func (h *Hetzner) bootHBMSIntoRescue(
 
 	// Confirm the reset landed before waiting for the host to come back,
 	// otherwise the first probe answers against the pre-reboot OS.
-	h.waitForHBMSDown(hbmsCtx, address)
+	h.waitForHBMSDown(ctx, address)
 
-	if err := h.waitForHBMSReachable(hbmsCtx, host.ServerID, address, privateKey); err != nil {
-		return fmt.Errorf("server %s: %w", host.ServerID, err)
+	if err := h.waitForHBMSReachable(ctx, serverID, address, privateKey); err != nil {
+		return fmt.Errorf("server %s: %w", serverID, err)
 	}
 
-	slog.InfoContext(hbmsCtx, "Hetzner bare-metal server booted into rescue system and reachable")
+	slog.InfoContext(ctx, "Hetzner bare-metal server booted into rescue system and reachable")
 	return nil
 }
 

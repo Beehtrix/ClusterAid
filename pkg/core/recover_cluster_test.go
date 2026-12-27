@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	awsCloudProvider "github.com/Obmondo/clusteraid/pkg/cloud/aws"
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
 	"github.com/Obmondo/clusteraid/pkg/globals"
@@ -26,18 +27,21 @@ import (
 func setUpRecoverTest(t *testing.T, provider string) (*[]string, *[]BootstrapClusterArgs) {
 	t.Helper()
 	messages := setUpPivotTest(t)
+	useLockBucket(t)
 
 	origProvider, origSecrets, origTemp := globals.CloudProviderName, config.ParsedSecretsConfig, constants.TempDirectory
 	origRead, origBootstrap, origInterrupt := readSealedSecretsKeyBackupsFn, bootstrapClusterFn, onInterruptFn
 	origExists, origDelete, origRemove := k3dClusterExistsFn, deleteK3DClusterFn, removeAllFn
 	origUnfinished, origServers, origFolder := readUnfinishedPlanFn, runningClusterServersFn, readDatabaseInventoryFn
 	origClusterFolder, origConfirm, origTerminal := readClusterFolderFn, askTypedClusterName, stdinIsTerminal
+	origRobot, origEKS := bareMetalCloudFn, oldEKSClusterFn
 	t.Cleanup(func() {
 		globals.CloudProviderName, config.ParsedSecretsConfig, constants.TempDirectory = origProvider, origSecrets, origTemp
 		readSealedSecretsKeyBackupsFn, bootstrapClusterFn, onInterruptFn = origRead, origBootstrap, origInterrupt
 		k3dClusterExistsFn, deleteK3DClusterFn, removeAllFn = origExists, origDelete, origRemove
 		readUnfinishedPlanFn, runningClusterServersFn, readDatabaseInventoryFn = origUnfinished, origServers, origFolder
 		readClusterFolderFn, askTypedClusterName, stdinIsTerminal = origClusterFolder, origConfirm, origTerminal
+		bareMetalCloudFn, oldEKSClusterFn = origRobot, origEKS
 	})
 
 	globals.CloudProviderName = provider
@@ -56,6 +60,10 @@ func setUpRecoverTest(t *testing.T, provider string) (*[]string, *[]BootstrapClu
 	readUnfinishedPlanFn = func(context.Context, recoverKind) (*recoveryPlan, error) { return nil, nil }
 	runningClusterServersFn = func(context.Context, string) ([]string, error) { return nil, nil }
 	askTypedClusterName = func(string) error { t.Fatal("asked to confirm"); return nil }
+	bareMetalCloudFn = func() (bareMetalCloud, error) { return nil, errors.New("no Robot account in this test") }
+	oldEKSClusterFn = func(context.Context, string) (awsCloudProvider.EKSLeft, error) {
+		return awsCloudProvider.EKSLeft{}, nil
+	}
 	bootstraps := &[]BootstrapClusterArgs{}
 	bootstrapClusterFn = func(_ context.Context, args BootstrapClusterArgs) {
 		*bootstraps = append(*bootstraps, args)
@@ -358,19 +366,6 @@ func TestRecoverClusterStopsBeforeAnyChange(t *testing.T) {
 		})
 
 		assert.Contains(t, report, "KubeAid "+constants.OldestDatabaseRecoveryKubeAidVersion+" or newer")
-		assert.Empty(t, *commits)
-		assert.Empty(t, *bootstraps)
-	})
-
-	t.Run("Hetzner bare metal", func(t *testing.T) {
-		messages, bootstraps, commits := setUpDatabaseRecoverTest(t, constants.OldestDatabaseRecoveryKubeAidVersion)
-		config.ParsedGeneralConfig.Cloud.Hetzner = &config.HetznerConfig{Mode: constants.HetznerModeBareMetal}
-
-		report := runStopping(t, messages, func() {
-			RecoverCluster(context.Background(), RecoverClusterArgs{Yes: true})
-		})
-
-		assert.Contains(t, report, "Hetzner bare-metal clusters")
 		assert.Empty(t, *commits)
 		assert.Empty(t, *bootstraps)
 	})

@@ -11,6 +11,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	helmValues "helm.sh/helm/v3/pkg/cli/values"
+
+	"github.com/Obmondo/clusteraid/pkg/constants"
 )
 
 // With the drill's values the real chart must restore each database from the drill's ObjectStore, and
@@ -28,7 +31,7 @@ func TestKubeAidDrillDatabases(t *testing.T) {
 	for _, name := range []string{"argocd-apps/values-keycloakx.yaml", "argocd-apps/values-netbird.yaml"} {
 		createFileFromTemplate(t.Context(), filepath.Join(liveDir, name), name+".tmpl", values)
 	}
-	databases, err := drillDatabases(plan, live, kubeAidDir, liveDir)
+	databases, err := drillDatabases(t.Context(), plan, live, appRepos{kubeAidDir: kubeAidDir, clusterDir: liveDir})
 	require.NoError(t, err)
 	require.Len(t, databases, 2)
 
@@ -59,4 +62,69 @@ func TestKubeAidDrillDatabases(t *testing.T) {
 			assert.Contains(t, parameters["serverName"], "revision-")
 		})
 	}
+}
+
+func TestKubeAidDrillAppCharts(t *testing.T) {
+	apps := &drillApps{zone: testCopyZone, operatorIP: "192.0.2.7", apps: []drillApp{{hostnames: []string{"a.copy.example.net", "b.copy.example.net"}}}}
+
+	traefik := renderKubeAidChart(t, "traefik", traefikValues(apps))
+	service := traefik["Service/traefik"]
+	require.NotNil(t, service)
+	assert.Equal(t, "NodePort", subMap(t, service, "spec")["type"])
+	assert.Equal(t, "Local", subMap(t, service, "spec")["externalTrafficPolicy"])
+	assert.Contains(t, asText(t, service), "external-dns.alpha.kubernetes.io/hostname: a.copy.example.net,b.copy.example.net")
+	daemonSet := asText(t, traefik["DaemonSet/traefik"])
+	assert.Contains(t, daemonSet, "hostPort: 80\n")
+	assert.Contains(t, daemonSet, "hostPort: 443\n")
+	assert.Contains(t, daemonSet, "ingressendpoint.hostname="+testCopyZone)
+	assert.NotContains(t, daemonSet, "proxyprotocol")
+	assert.NotContains(t, daemonSet, "publishedservice")
+
+	dns := asText(t, renderKubeAidChart(t, "external-dns", externalDNSValues(testDrill, testCopyZone))["Deployment/external-dns"])
+	for _, want := range []string{
+		"--domain-filter=" + testCopyZone, "--txt-owner-id=" + testDrill, "--provider=cloudflare", "--source=service", "CF_API_TOKEN", dnsTokenSecret,
+	} {
+		assert.Contains(t, dns, want)
+	}
+	assert.Equal(t, 1, strings.Count(dns, "--domain-filter="))
+	assert.Equal(t, 1, strings.Count(dns, "--source="))
+
+	issuer := asText(t, renderKubeAidChart(t, "cert-manager", certManagerValues(testCopyZone))["ClusterIssuer/"+drillIssuer])
+	assert.Contains(t, issuer, "email: \"\"")
+	assert.Contains(t, issuer, "- "+testCopyZone)
+	assert.NotContains(t, issuer, "http01")
+
+	for _, charts := range []map[string]map[string]any{traefik, renderKubeAidChart(t, "external-dns", externalDNSValues(testDrill, testCopyZone))} {
+		for name := range charts {
+			assert.NotContains(t, name, "ServiceMonitor/", "the copy has no Prometheus")
+		}
+	}
+}
+
+// ClusterAid's own apps, with the values a live cluster gives them.
+func TestKubeAidDrillStartsKeycloak(t *testing.T) {
+	kubeAidDir := os.Getenv(envKubeAidDir)
+	if kubeAidDir == "" {
+		t.Skip(envKubeAidDir + " isn't set : run make check-kubeaid-charts")
+	}
+	reader, _ := crmReader(t)
+	reader.restores = testDrillPlan(t, reader.live).Databases
+	values := chartTestValues(t)
+	var apps []liveApp
+	for name, namespace := range map[string]string{"keycloakx": constants.NamespaceKeycloak, "netbird": constants.NamespaceNetBird} {
+		file := filepath.Join(t.TempDir(), "values.yaml")
+		createFileFromTemplate(t.Context(), file, "argocd-apps/values-"+name+".yaml.tmpl", values)
+		app := liveApp{}
+		app.app.Name, app.app.Spec.Destination.Namespace = name, namespace
+		app.objects, app.err = renderChart(t.Context(), filepath.Join(kubeAidDir, "argocd-helm-charts", name), name, namespace, &helmValues.Options{ValueFiles: []string{file}})
+		require.NoError(t, app.err)
+		apps = append(apps, app)
+	}
+	reader.zones = zonesOf(reader.live, apps)
+	require.NoError(t, reader.read(apps, nil), reader.found.leftOut)
+	t.Log("left out:", reader.found.leftOut)
+	for _, app := range reader.found.apps {
+		t.Log(app.name, app.hostnames, app.databases)
+	}
+	assert.Contains(t, reader.found.hostnames(), "keycloak."+testCopyZone)
 }

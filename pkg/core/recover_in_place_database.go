@@ -475,13 +475,16 @@ func restartPodsUsing(ctx context.Context, clusterClient client.Client, namespac
 	return nil
 }
 
-// podReadsSecret reports whether a container of the pod takes environment variables from the Secret.
+// podReadsSecret reports whether the pod takes environment variables or files from the Secret.
 // CNPG's own pods don't count.
 func podReadsSecret(pod *coreV1.Pod, secretName string) bool {
 	if _, isDatabase := pod.Labels[cnpgClusterLabel]; isDatabase {
 		return false
 	}
-	return slices.ContainsFunc(slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers), func(container coreV1.Container) bool {
+	mounted := slices.ContainsFunc(pod.Spec.Volumes, func(volume coreV1.Volume) bool {
+		return volume.Secret != nil && volume.Secret.SecretName == secretName
+	})
+	return mounted || slices.ContainsFunc(slices.Concat(pod.Spec.InitContainers, pod.Spec.Containers), func(container coreV1.Container) bool {
 		return slices.ContainsFunc(container.Env, func(env coreV1.EnvVar) bool {
 			return env.ValueFrom != nil && env.ValueFrom.SecretKeyRef != nil && env.ValueFrom.SecretKeyRef.Name == secretName
 		}) || slices.ContainsFunc(container.EnvFrom, func(from coreV1.EnvFromSource) bool {

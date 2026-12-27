@@ -44,6 +44,9 @@ type BootstrapClusterArgs struct {
 	AfterAppsUp   func(ctx context.Context)
 	// AfterAppSync runs once every app has synced, before the first backups.
 	AfterAppSync func(ctx context.Context, clusterClient client.Client)
+	// AppSteps are apps that need something before or after their sync. They come after the ordered
+	// ones that everything else needs.
+	AppSteps func(clusterClient client.Client) []kubernetes.AppSyncStep
 	// WaitForDatabase waits for the database an app starts on, once the app has synced. It reports
 	// false when the operator goes on without that database.
 	WaitForDatabase func(ctx context.Context, clusterClient client.Client, instance string) (back bool, err error)
@@ -231,6 +234,9 @@ func BootstrapCluster(ctx context.Context, args BootstrapClusterArgs) {
 			Name:      constants.ArgoCDAppNetbird,
 			AfterSync: databases.before(netbirdAfterSync(mainClusterClient), mainClusterClient, constants.PostgresInstanceNetBird),
 		})
+	}
+	if args.AppSteps != nil {
+		orderedApps = append(orderedApps, args.AppSteps(mainClusterClient)...)
 	}
 	err = kubernetes.SyncAllArgoCDApps(ctx, args.SkipMonitoringSetup, orderedApps)
 	assert.AssertErrNil(ctx, err, "Failed syncing all ArgoCD apps")
