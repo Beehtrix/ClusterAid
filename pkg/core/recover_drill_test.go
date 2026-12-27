@@ -98,7 +98,7 @@ func testDrillPlan(t *testing.T, live *config.GeneralConfig) drillPlan {
 	t.Helper()
 	keycloak := newDatabaseRestore(restorableInventory(t), restoreLatest)
 	netBirdInventory := restorableInventory(t)
-	netBirdInventory.backedUpDatabase = backedUpDatabase{constants.PostgresInstanceNetBird, constants.NamespaceNetBird}
+	netBirdInventory.backedUpDatabase = backedUpDatabase{instance: constants.PostgresInstanceNetBird, namespace: constants.NamespaceNetBird}
 	netBirdInventory.Revision = 1
 	worker, err := drillWorker(t.Context(), &fakeDrillCloud{}, live.Cloud.Hetzner)
 	require.NoError(t, err)

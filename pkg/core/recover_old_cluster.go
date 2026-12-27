@@ -7,12 +7,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/Obmondo/clusteraid/pkg/cloud/hetzner"
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
 	"github.com/Obmondo/clusteraid/pkg/globals"
+	"github.com/Obmondo/clusteraid/pkg/utils/progress"
 )
 
 // runningClusterServersFn names the cluster's servers that run on Hetzner. Tests replace it.
@@ -57,11 +59,10 @@ func oldServersRefusal(ctx context.Context) string {
 // merged, or nil. The databases' backup folders are raised by then, so only that plan still says
 // where the backups are. It refuses the plan once the rebuilt databases have backups of their own:
 // following it again would lose what was written since.
-func unfinishedRebuild(ctx context.Context) (*recoveryPlan, string) {
-	if len(backedUpDatabases()) == 0 {
-		return nil, ""
-	}
-	plan, err := readUnfinishedPlanFn(ctx, recoverKindDisasterRecovery)
+func unfinishedRebuild(ctx context.Context, canAsk bool) (*recoveryPlan, string) {
+	var plan *recoveryPlan
+	var err error
+	progress.While(os.Stderr, lookingForUnfinished, func() { plan, err = readUnfinishedPlanFn(ctx, recoverKindDisasterRecovery) })
 	if err != nil {
 		return nil, "Couldn't check kubeaid-config for an unfinished recovery: " + err.Error() + ". Nothing was changed."
 	}
@@ -70,7 +71,8 @@ func unfinishedRebuild(ctx context.Context) (*recoveryPlan, string) {
 	}
 
 	for _, restore := range plan.Databases {
-		inventory, err := readDatabaseInventoryFn(ctx, restore.database, restore.NewRevision)
+		// A key that was typed in the run before is asked for again.
+		inventory, err := readInventoryAsking(ctx, restore.database, restore.NewRevision, canAsk && restore.App != nil)
 		if err != nil {
 			return nil, "Couldn't read the database backups: " + err.Error() + ". Nothing was changed."
 		}

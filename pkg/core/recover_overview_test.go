@@ -28,40 +28,13 @@ func writeValuesFiles(t *testing.T, files map[string]string) (clusterDir string)
 	return clusterDir
 }
 
-func TestUnrestoredDatabasesIn(t *testing.T) {
+func TestDatabasesWithoutBackups(t *testing.T) {
 	useRecoveryConfig(t, constants.OldestDatabaseRecoveryKubeAidVersion)
+	assert.Empty(t, databasesWithoutBackups())
 
-	clusterDir := writeValuesFiles(t, map[string]string{
-		"values-keycloakx.yaml": "global:\n  postgresql:\n    enabled: true\n    instanceName: keycloak\n    backups:\n      enabled: true\n",
-		"values-crm.yaml":       "global:\n  postgresql:\n    enabled: true\n    instanceName: crm\n    backups:\n      enabled: true\n",
-		"values-logs.yaml":      "global:\n  mongodb:\n    enabled: true\n    instanceName: logs\n",
-		"values-shop.yaml": "global:\n  mariadb:\n    enabled: false\n    instances:\n" +
-			"      - enabled: true\n        instanceName: orders\n        backup:\n          enabled: true\n" +
-			"      - enabled: false\n        instanceName: unused\n",
-		// Settings of other charts under the same names.
-		"values-wiki.yaml":  "global:\n  postgresql:\n    auth:\n      username: wiki\n    instances: 3\n",
-		"values-empty.yaml": "",
-	})
-
-	found, err := unrestoredDatabasesIn(clusterDir)
-	require.NoError(t, err)
-	assert.Equal(t, []unrestoredDatabase{
-		{name: "crm", engine: "Postgres", backedUp: true},
-		{name: "logs", engine: "MongoDB"},
-		{name: "orders", engine: "MariaDB", backedUp: true},
-	}, found)
-
-	t.Run("Keycloak and NetBird without backups", func(t *testing.T) {
-		config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups = nil
-		found, err := unrestoredDatabasesIn(writeValuesFiles(t, nil))
-		require.NoError(t, err)
-		assert.Equal(t, []unrestoredDatabase{{name: "keycloak", engine: "Postgres"}, {name: "netbird", engine: "Postgres"}}, found)
-	})
-
-	t.Run("a broken values file is named", func(t *testing.T) {
-		_, err := unrestoredDatabasesIn(writeValuesFiles(t, map[string]string{"values-crm.yaml": "global: [\n"}))
-		assert.ErrorContains(t, err, "values-crm.yaml")
-	})
+	config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups = nil
+	assert.Equal(t, []unrestoredDatabase{{name: "keycloak", engine: "Postgres"}, {name: "netbird", engine: "Postgres"}},
+		databasesWithoutBackups())
 }
 
 func TestNewServers(t *testing.T) {
@@ -97,9 +70,13 @@ func TestRecoveryScreens(t *testing.T) {
 		{Name: "a.gz", Taken: mustUTC(t, "2026-12-23T04:05:00Z")},
 		{Name: "b.gz", Taken: mustUTC(t, "2026-12-22T04:05:00Z")},
 	}
-	unrestored := []unrestoredDatabase{{name: "orders", engine: "MariaDB", backedUp: true}, {name: "logs", engine: "MongoDB"}}
+	unrestored := []unrestoredDatabase{
+		{name: "orders", engine: "MariaDB", backedUp: true}, {name: "logs", engine: "MongoDB"}, {name: "opensearch", engine: "OpenSearch", backedUp: true},
+	}
 	scope := newRecoveryScope(keys, []databaseInventory{restorableInventory(t), databaseWithoutBackup()},
-		clusterFolder{servers: "3 control plane, 2 workers", unrestored: unrestored})
+		clusterFolder{servers: "3 control plane, 2 workers", data: foundData{
+			unrestored: unrestored, inBuckets: []string{"loki"}, unread: []string{"vendor", "cms"},
+		}})
 	plan := recoveryPlan{Databases: []databaseRestore{defaultRestore(restorableInventory(t)), defaultRestore(databaseWithoutBackup())}}
 
 	overview := strings.Join(scope.overviewLines(0), "\n")
@@ -109,8 +86,11 @@ func TestRecoveryScreens(t *testing.T) {
 	assert.Contains(t, overview, "sealed-secrets key backup, 23 Dec 04:05 UTC", "the newest backup's date")
 	assert.Contains(t, overview, "keycloak     from its backups, up to 23 Dec 10:41 UTC")
 	assert.Contains(t, overview, "netbird      ✗ no backup to restore: it starts empty")
-	assert.Contains(t, overview, "orders       ✗ MariaDB: recover can't restore it yet")
-	assert.Contains(t, overview, "logs         ✗ MongoDB without a backup of its own")
+	assert.Contains(t, overview, "orders       ✗ MariaDB: planned, restore it yourself for now")
+	assert.Contains(t, overview, "logs         ✗ MongoDB: no backup, it starts empty")
+	assert.Contains(t, overview, "opensearch   ✗ planned, restore its snapshot yourself for now")
+	assert.Contains(t, overview, "loki         its logs are still in its own bucket")
+	assert.Contains(t, overview, "Not checked  ✗ vendor, cms: couldn't read their charts")
 	assert.Contains(t, overview, "Other disks  ✗ no backup: they start empty")
 
 	box := strings.Join(scope.planLines(plan, false, now, 0), "\n")

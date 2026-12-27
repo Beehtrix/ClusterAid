@@ -55,6 +55,9 @@ type databaseRestore struct {
 	ClusterUID    types.UID `yaml:"clusterUID,omitempty"`
 	AutomaticSync bool      `yaml:"automaticSync,omitempty"`
 
+	// App is set for the database of an app ClusterAid doesn't set up itself.
+	App *appDatabase `yaml:"app,omitempty"`
+
 	database  backedUpDatabase
 	latest    time.Time
 	beforeGap bool
@@ -125,6 +128,10 @@ func newDatabaseRestore(inventory databaseInventory, kind restoreKind) databaseR
 	}
 	if restore.pointInTime() {
 		restore.FromRevision = inventory.Revision
+	}
+	if inventory.App != "" {
+		app := inventory.appDatabase
+		restore.App = &app
 	}
 	return restore
 }

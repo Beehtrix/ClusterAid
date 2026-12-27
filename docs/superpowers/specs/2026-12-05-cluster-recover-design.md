@@ -8,12 +8,39 @@ Status, 2026-12-27: partly built, and tested only against stand-ins, never on a 
 | Restore in place | Built for Keycloak's and NetBird's Postgres. |
 | Drill | Built for Hetzner cloud. |
 | Control plane lost | Not built: it waits for the etcd snapshot backups (TODO below). |
-| Postgres, point in time | Built for Keycloak and NetBird. Other apps' Postgres is listed, not restored. |
-| Postgres dumps, MongoDB, MariaDB | Not built. Recover lists these databases as not restored. |
+| Postgres, point in time | A rebuild restores every app's Postgres whose chart takes kubeaid-addons' restore settings. Restore in place and drills know only Keycloak's and NetBird's. |
+| Other data | See "What a rebuild doesn't restore yet" below. |
 | MariaDB, point in time | A peer is working on it for KubeAid (TODO below). |
 | Network and storage | A rebuild and a drill wait until the nodes, the CNI and the cluster's DNS are ready, every app that creates a storage class or a CSI driver works, and the storage class each database asks for exists. |
 | Volumes | On AWS and Azure, the disks in the newest finished Velero backup are restored before the apps start, without Postgres's. Choosing a backup or namespaces isn't built, and neither is restoring disks that Velero copied file by file from their pods. |
 | Recovery lock | Not built. |
+
+## How a rebuild finds the databases
+
+It reads objects, not values keys, because a chart can have its database's settings in its defaults or under keys of its own (2026-12-27):
+
+- It renders `argocd-apps`, then each app's chart with its values files, as Argo CD does.
+- A Postgres is a CNPG `Cluster`. Its backups are where its `ObjectStore`, or its own `barmanObjectStore`, says: the path, then `serverName`, or the Cluster's name without one.
+- It renders the chart again with the settings a restore would commit. If the `Cluster` then recovers from its backups, recover can restore it. If not, it's only listed, with the place of its backups.
+- The keys in `secrets.yaml` are tried on each app's bucket. If they can't read it, recover asks for a read-only key. Without one, the database is listed, and the rest goes on. The restored database uses its app's own key, which comes back with the sealed-secrets keys.
+- Two databases with the same name are only listed, because the plan and the report go by the name.
+
+## What a rebuild doesn't restore yet
+
+| Data | Why, and what's planned |
+|---|---|
+| MariaDB | A peer is working on point in time for KubeAid (TODO below). |
+| MongoDB, also Graylog's | It has nightly dumps. A restore job in KubeAid is planned. |
+| OpenSearch | It can have daily snapshots in S3, and Velero skips its disks. Restoring the snapshot is planned. |
+| Postgres with only dumps | A restore job in KubeAid is planned. |
+| Postgres in a chart without kubeaid-addons | Recover doesn't know that chart's restore settings. It lists where the backups are. |
+| Loki | Its logs stay in its own bucket, so it needs no restore. Untested, and the last logs that weren't uploaded are lost. |
+| Apps whose chart is in another repo | Recover can't read them, and names them. |
+
+## Domains and DNS
+
+- **Rebuild:** the zone and the names stay the same, because the old cluster is gone. The DNS tokens of cert-manager and external-dns are SealedSecrets in kubeaid-config, so they come back with the keys (2026-12-27).
+- **A copy of a running cluster that runs apps** (not built, a drill runs only databases): it gets a zone of its own, with a token for that zone. The live token never goes into the copy. external-dns gets its own owner ID and only the copy's zone, because KubeAid runs it with `policy: sync`, which deletes the records it owns and doesn't see (2026-12-27).
 
 ## Why
 

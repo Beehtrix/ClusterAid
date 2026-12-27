@@ -16,7 +16,10 @@ echo "check-kubeaid-charts: downloading KubeAid ${KUBEAID_VERSION}"
 curl -fsSL --retry 3 --max-time 300 -o "${dir}/kubeaid.tar.gz" \
     "https://github.com/Obmondo/KubeAid/archive/${KUBEAID_VERSION}.tar.gz"
 mkdir "${dir}/kubeaid"
-tar -xzf "${dir}/kubeaid.tar.gz" -C "${dir}/kubeaid" --strip-components=1 \
-    --wildcards '*/argocd-helm-charts/kubeaid-addons/*' '*/argocd-helm-charts/keycloakx/*' '*/argocd-helm-charts/netbird/*'
+charts=()
+for chart in kubeaid-addons keycloakx netbird gitea harbor nextcloud matomo; do
+    charts+=("*/argocd-helm-charts/${chart}/*")
+done
+tar -xzf "${dir}/kubeaid.tar.gz" -C "${dir}/kubeaid" --strip-components=1 --wildcards "${charts[@]}"
 
-CLUSTERAID_TEST_KUBEAID_DIR="${dir}/kubeaid" go test -count=1 -run '^TestKubeAid(NetBirdChart|ChartsDatabaseRecovery|DrillDatabases)$' ./pkg/core/
+CLUSTERAID_TEST_KUBEAID_DIR="${dir}/kubeaid" go test -count=1 -run '^TestKubeAid(NetBirdChart|ChartsDatabaseRecovery|DrillDatabases|AppDatabases)$' ./pkg/core/

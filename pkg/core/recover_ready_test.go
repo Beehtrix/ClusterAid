@@ -118,7 +118,7 @@ func TestWaitForDatabaseStorage(t *testing.T) {
 func TestPrepareForAppsOrder(t *testing.T) {
 	setUpRecoverTest(t, constants.CloudProviderAWS)
 	useConfigRepo(t)
-	keycloak := backedUpDatabase{constants.PostgresInstanceKeycloak, constants.NamespaceKeycloak}
+	keycloak := backedUpDatabase{instance: constants.PostgresInstanceKeycloak, namespace: constants.NamespaceKeycloak}
 	writeInto(t, filepath.Join(utils.GetClusterDir(), appValuesFile(keycloak)), "global: {postgresql: {storageClass: fast}}")
 	plan := recoveryPlan{Databases: []databaseRestore{{Instance: keycloak.instance, database: keycloak}}}
 

@@ -56,7 +56,7 @@ func TestRebuildReport(t *testing.T) {
 		got := rendered(t, rebuildReport(scope, run, 72*time.Minute+5*time.Second, "s3cret"))
 		for _, want := range []string{
 			"✓ demo-cluster is back, in 1h 12m ", "✓ 4 of 4 open", "keycloak     ✓ back to 26 Dec 11:46 UTC",
-			"Not restored", "MariaDB: recover can't restore it yet", "MongoDB: it has no backup of its own",
+			"Not restored", "MariaDB: planned, restore it yourself for now", "MongoDB: no backup, it starts empty",
 			"no backup, so they started empty", "Sign in to https://netbird.acme.com/ with your usual user.",
 			"netbird up --management-url https://netbird.acme.com", "backup status",
 		} {
@@ -106,8 +106,8 @@ func TestRebuildReport(t *testing.T) {
 		scope.disks.Taken = time.Date(2026, 12, 26, 3, 0, 0, 0, time.UTC)
 		got := rendered(t, rebuildReport(scope, &databaseRestores{}, time.Hour, ""))
 		assert.Contains(t, got, "Other disks  ✓ from the Velero backup of 26 Dec 03:00 UTC")
-		assert.Contains(t, got, "MariaDB: only what the Velero backup holds")
-		assert.Contains(t, got, "MongoDB: it has no backup of its own", "Velero skips its disk")
+		assert.Contains(t, got, "MariaDB: planned, restore it yourself for now", "its own backup is better than its disk")
+		assert.Contains(t, got, "MongoDB: no backup, it starts empty", "Velero skips its disk")
 		assert.Contains(t, got, "export KUBECONFIG=")
 	})
 

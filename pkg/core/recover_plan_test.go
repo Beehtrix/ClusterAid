@@ -157,7 +157,7 @@ func TestTakeDatabaseInventory(t *testing.T) {
 func restorableInventory(t *testing.T) databaseInventory {
 	t.Helper()
 	return databaseInventory{
-		backedUpDatabase: backedUpDatabase{constants.PostgresInstanceKeycloak, constants.NamespaceKeycloak},
+		backedUpDatabase: backedUpDatabase{instance: constants.PostgresInstanceKeycloak, namespace: constants.NamespaceKeycloak},
 		Revision:         2,
 		BaseBackups:      []time.Time{mustUTC(t, "2026-12-21T02:00:30Z"), mustUTC(t, "2026-12-20T02:00:30Z")},
 		Earliest:         mustUTC(t, "2026-12-20T02:00:30Z"),
@@ -187,7 +187,7 @@ func focusedView[T comparable](question *huh.Select[T]) string {
 
 func databaseWithoutBackup() databaseInventory {
 	return databaseInventory{
-		backedUpDatabase: backedUpDatabase{constants.PostgresInstanceNetBird, constants.NamespaceNetBird}, Revision: 1,
+		backedUpDatabase: backedUpDatabase{instance: constants.PostgresInstanceNetBird, namespace: constants.NamespaceNetBird}, Revision: 1,
 	}
 }
 
@@ -288,7 +288,7 @@ func TestAgo(t *testing.T) {
 func TestNewRecoveryPlanWithYes(t *testing.T) {
 	useRecoveryConfig(t, "42.1.0")
 	empty := databaseInventory{
-		backedUpDatabase: backedUpDatabase{constants.PostgresInstanceNetBird, constants.NamespaceNetBird},
+		backedUpDatabase: backedUpDatabase{instance: constants.PostgresInstanceNetBird, namespace: constants.NamespaceNetBird},
 		Revision:         1,
 	}
 
@@ -406,7 +406,7 @@ func TestRecoveryCommits(t *testing.T) {
 	keycloak := newDatabaseRestore(restorableInventory(t), restoreAtTime)
 	keycloak.TargetTime = &target
 	netbird := newDatabaseRestore(databaseInventory{
-		backedUpDatabase: backedUpDatabase{constants.PostgresInstanceNetBird, constants.NamespaceNetBird},
+		backedUpDatabase: backedUpDatabase{instance: constants.PostgresInstanceNetBird, namespace: constants.NamespaceNetBird},
 		Revision:         1,
 	}, restoreEmpty)
 	plan := recoveryPlan{Cluster: "demo-cluster", Kind: "disaster-recovery", Databases: []databaseRestore{keycloak, netbird}}

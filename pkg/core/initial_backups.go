@@ -6,6 +6,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -15,7 +16,9 @@ import (
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
 	"github.com/Obmondo/clusteraid/pkg/globals"
+	"github.com/Obmondo/clusteraid/pkg/utils/assert"
 	"github.com/Obmondo/clusteraid/pkg/utils/kubernetes"
+	"github.com/Obmondo/clusteraid/pkg/utils/progress"
 )
 
 // initialBackup is one backup bootstrap takes once the apps are up, so a recovery has
@@ -70,10 +73,33 @@ func initialBackups() []initialBackup {
 	return backups
 }
 
+// takeInitialBackups starts each first backup, without those of the missing databases.
+func takeInitialBackups(ctx context.Context, clusterClient client.Client, missing []string) {
+	backups := initialBackups()
+	if len(backups) == 0 {
+		return
+	}
+	bar := progress.FromCtx(ctx)
+	bar.Describe("Creating initial backups")
+	for _, backup := range backups {
+		if slices.Contains(missing, backup.database) {
+			continue
+		}
+		release := bar.InProgress("Starting the first " + backup.description)
+		err := backup.take(ctx, clusterClient)
+		release()
+		assert.AssertErrNil(ctx, err, "Failed starting the first "+backup.description)
+		bar.Substep("Started the first " + backup.description)
+	}
+}
+
 // backedUpDatabase is a database ClusterAid sets up, and the namespace of its app.
 type backedUpDatabase struct {
 	instance  string
 	namespace string
+
+	// appDatabase is set for the database of an app ClusterAid doesn't set up itself.
+	appDatabase
 }
 
 // backedUpDatabases lists the databases this cluster renders backups for.
@@ -88,10 +114,10 @@ func backedUpDatabases() []backedUpDatabase {
 func clusterDatabases() []backedUpDatabase {
 	var databases []backedUpDatabase
 	if config.ManagedKeycloakEnabled() {
-		databases = append(databases, backedUpDatabase{constants.PostgresInstanceKeycloak, constants.NamespaceKeycloak})
+		databases = append(databases, backedUpDatabase{instance: constants.PostgresInstanceKeycloak, namespace: constants.NamespaceKeycloak})
 	}
 	if config.VPNClusterEnabled() {
-		databases = append(databases, backedUpDatabase{constants.PostgresInstanceNetBird, constants.NamespaceNetBird})
+		databases = append(databases, backedUpDatabase{instance: constants.PostgresInstanceNetBird, namespace: constants.NamespaceNetBird})
 	}
 	return databases
 }
