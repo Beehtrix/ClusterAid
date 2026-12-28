@@ -6,7 +6,7 @@ name: Labels
   issues:
     types: [opened]
   pull_request_target:
-    types: [opened, ready_for_review, synchronize]
+    types: [opened, synchronize]
 
 permissions:
   issues: write
@@ -48,7 +48,7 @@ jobs:
               pkg/core/upgrade_* | pkg/core/sync_*) echo 'area: upgrade' ;;
               pkg/utils/git/* | pkg/utils/githubapp/* | */github* | */git_* | */deploy_key*) echo 'area: git' ;;
               pkg/config/*) echo 'area: config' ;;
-              pkg/core/templates* | pkg/utils/kubernetes/argocd* | pkg/utils/kubernetes/helm*) echo 'area: argocd' ;;
+              pkg/core/templates* | pkg/utils/kubernetes/argo* | pkg/utils/kubernetes/helm*) echo 'area: argocd' ;;
               pkg/core/bootstrap_* | pkg/core/setup_* | pkg/core/pivot* | pkg/core/create_dev_env*) echo 'area: bootstrap' ;;
             esac
           }
