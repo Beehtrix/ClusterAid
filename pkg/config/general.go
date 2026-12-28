@@ -51,7 +51,12 @@ type (
 		//     no release has been published yet).
 		KubeaidStoragectl *KubeaidStoragectlConfig `yaml:"kubeaidStoragectl"`
 
-		// Obmondo customer specific details.
+		// Obmondo customer specific details:
+		//
+		//   - customerID: your Obmondo customer ID.
+		//   - monitoring: send this cluster's alerts to Obmondo. Needs certPath and keyPath.
+		//   - certPath, keyPath: the client certificate Obmondo issued, and its private key.
+		//     Set both or neither.
 		Obmondo *ObmondoConfig `yaml:"obmondo"`
 	}
 
@@ -71,6 +76,8 @@ type (
 	// to clone repositories from and push changes to the Git server.
 	// We enforce the user to use SSH, for authenticating to the Git server.
 	GitConfig struct {
+		// Path to a CA certificate (PEM) for a Git server behind a private CA. clusteraid trusts it
+		// when it clones over HTTPS, and passes it to ArgoCD.
 		CABundlePath string `yaml:"caBundlePath"`
 		CABundle     []byte
 
@@ -83,7 +90,7 @@ type (
 		// flow and a file-backed flow share one schema.
 		*SSHKeyPairConfig `yaml:",inline"`
 
-		// Additional SSH known hosts.
+		// Additional SSH known hosts, one known_hosts line per entry.
 		// Merged with known hosts of common Git repo hosting providers (like Azure DevOps, GitLab etc.)
 		KnownHosts []string `yaml:"knownHosts"`
 
@@ -108,7 +115,8 @@ type (
 		URL       string `yaml:"url" validate:"required"`
 		ParsedURL *urlprotocol.Parsed
 
-		// KubeAid tag or branch.
+		// KubeAid tag or branch, for example 42.0.0. Required, except with the Local provider.
+		// "latest" and commit hashes are refused.
 		Version string `yaml:"version"`
 	}
 
@@ -129,6 +137,8 @@ type (
 	}
 
 	ClusterConfig struct {
+		// workload runs your apps. vpn hosts NetBird, with Keycloak for its login, for other clusters
+		// to join: it needs the Hetzner provider in hcloud mode, plus acmeEmail, keycloak and netbird.
 		Type string `yaml:"type" validate:"notblank,oneof=vpn workload" default:"workload"`
 
 		// Name of the Kubernetes cluster.
@@ -143,14 +153,16 @@ type (
 
 		// Whether you would like to enable Kubernetes Audit Logging out of the box.
 		// Suitable Kubernetes API configurations will be done for you automatically. And they can be
-		// changed using the apiSever struct field.
+		// changed using cluster.apiServer. It works on the same providers as cluster.apiServer.
+		//
+		// Setting it to false has no effect yet: it's read as unset, and becomes true.
 		EnableAuditLogging bool `yaml:"enableAuditLogging" default:"True"`
 
 		// ACMEEmail is the contact email used to register with the ACME
 		// CA (Let's Encrypt) when cert-manager's ClusterIssuer is
-		// rendered. Required when cluster.keycloak.mode=managed (the
-		// keycloakx and netbird-mgmt Ingresses both need TLS certs);
-		// optional otherwise. Used as Issuer.spec.acme.email.
+		// rendered. Required when cluster.type=vpn (the Keycloak and
+		// NetBird Ingresses need TLS certs) and when cluster.acmeDNS01
+		// is set. Used as Issuer.spec.acme.email.
 		ACMEEmail string `yaml:"acmeEmail" validate:"omitempty,email"`
 
 		// ACMEDNS01 switches the rendered ClusterIssuer's solver from
@@ -163,35 +175,38 @@ type (
 		// secrets.yaml (acme.cloudflareApiToken).
 		ACMEDNS01 *ACMEDNS01Config `yaml:"acmeDNS01"`
 
-		// Configuration options for the Kubernetes API server.
+		// Configuration options for the Kubernetes API server. Used on self-managed AWS clusters,
+		// Hetzner and BYOH. EKS, Azure, Bare Metal (KubeOne) and Local ignore it.
 		APIServer APIServerConfig `yaml:"apiServer"`
 
-		// Lockdown pre-answers the end-of-bootstrap Host Firewall (CCNP)
-		// step. nil = ask interactively (legacy behavior); true = apply
-		// without prompting (CI-safe); false = skip the step.
+		// Lockdown pre-answers the Host Firewall (CCNP) step at the end of
+		// a Hetzner bare-metal or hybrid bootstrap. Unset = ask
+		// interactively; true = apply without prompting (CI-safe);
+		// false = skip the step.
 		Lockdown *bool `yaml:"lockdown"`
 
 		// Security selects the optional security ArgoCD Apps. Omitting the
 		// block leaves every one of them off, so existing clusters keep
-		// their current app set across an upgrade.
+		// their current app set across an upgrade. The Bare Metal
+		// (KubeOne) provider ignores it.
 		Security SecurityConfig `yaml:"security"`
 
 		// Keycloak declares the Keycloak instance a VPN cluster hosts as
 		// NetBird's SSO IdP. Required on cluster.type=vpn (mode=managed →
 		// clusteraid installs it; mode=external → operator runs it
 		// elsewhere). Not supported on workload clusters — access there is
-		// via the NetBird mesh (cluster.netbird.dns), so a keycloak block
+		// via the NetBird mesh (cluster.netbird), so a keycloak block
 		// on a workload cluster is rejected.
 		Keycloak *KeycloakConfig `yaml:"keycloak"`
 
-		// NetBird declares the NetBird Management instance this VPN
-		// cluster hosts. Only meaningful when cluster.type=vpn AND
-		// cluster.keycloak.mode=managed. NetBird Mgmt's OIDC client
-		// is created in the same Keycloak realm; its public DNS is
-		// used for the redirect URI and audience claim.
+		// NetBird describes the NetBird mesh. Required on a VPN cluster,
+		// which hosts NetBird Management, with either Keycloak mode. On a
+		// workload cluster, set dns and dnsZone to join the mesh of a VPN
+		// cluster, or leave the block out.
 		NetBird *NetBirdConfig `yaml:"netbird"`
 
-		// Other than the root user, addtional users that you would like to be created in each node.
+		// Other than the root user, additional users that you would like to be created in each node.
+		// The name can't be ubuntu. EKS, AKS, Bare Metal (KubeOne) and Local ignore it.
 		// NOTE : Currently, we can't register additional SSH key-pairs against the root user.
 		AdditionalUsers []UserConfig `yaml:"additionalUsers"`
 
@@ -232,6 +247,12 @@ type (
 		DeployKeys DeployKeysConfig `yaml:"deployKeys" validate:"required"`
 	}
 
+	// DeployKeysConfig holds the SSH keys ArgoCD reads the repos with. They're sealed into the
+	// cluster, so each must be a private key file: useSSHAgent doesn't work here.
+	//
+	// kubeaid is only needed when forkURLs.kubeaid.url is an SSH URL. kubeaidConfig is the read-only
+	// key for your kubeaid-config repo: `cluster bootstrap` refuses the key clusteraid pushes with
+	// (git.privateKeyFilePath).
 	DeployKeysConfig struct {
 		Kubeaid       *SSHKeyPairConfig `yaml:"kubeaid"`
 		KubeaidConfig SSHKeyPairConfig  `yaml:"kubeaidConfig" validate:"required"`
@@ -254,19 +275,19 @@ type (
 	// KeycloakConfig declares the Keycloak instance a VPN cluster hosts as
 	// NetBird's SSO IdP. The parser derives the Realm from DNS when unset
 	// and validates the combination against cluster.type. The admin
-	// password is generated by clusteraid at bootstrap and never lives in
-	// this struct or in secrets.yaml; only Mode/DNS/Realm are user-facing.
+	// password isn't set here: clusteraid generates it into secrets.yaml
+	// (keycloak.adminPassword).
 	KeycloakConfig struct {
 		// Mode is "managed" (clusteraid installs Keycloak via the
-		// keycloakx Helm chart on this cluster — VPN clusters only)
-		// or "external" (Keycloak is already running elsewhere;
-		// supply DNS only). Workload clusters must use external.
+		// keycloakx Helm chart on this cluster) or "external" (Keycloak
+		// is already running elsewhere). External also needs
+		// keycloak.netBirdBackendClientSecret in secrets.yaml.
 		Mode string `yaml:"mode" validate:"oneof=managed external"`
 
 		// DNS is the public hostname Keycloak is reachable at, e.g.
 		// "keycloak.vpn.acme.com". Required. Used to derive the OIDC
-		// issuer URL the apiserver and kubelogin trust, and (when
-		// Realm is unset) to default the realm name.
+		// issuer URL NetBird trusts, and (when Realm is unset) to
+		// default the realm name.
 		DNS string `yaml:"dns" validate:"required"`
 
 		// Realm is the Keycloak realm name. Optional — when empty,
@@ -282,20 +303,21 @@ type (
 	// NetBirdConfig describes this cluster's relationship to the NetBird
 	// mesh. It is valid for both cluster.type=vpn (which hosts NetBird
 	// Mgmt) and cluster.type=workload (which only joins the mesh):
-	// dns/stun/turn are meaningful only on the VPN host, while dnsZone
-	// applies to any cluster on the mesh. cluster.type is the gate.
+	// stunDNS, turnDNS and turnUser are meaningful only on the VPN host.
 	NetBirdConfig struct {
 		// DNS is the public hostname NetBird Management is reachable at,
-		// e.g. "netbird.vpn.acme.com". Required only for cluster.type=vpn
-		// (enforced in parser/keycloak.go); unused on workload clusters.
+		// e.g. "netbird.vpn.acme.com". Required for cluster.type=vpn. On a
+		// workload cluster, it's the VPN cluster's NetBird, and setting it
+		// installs the netbird-operator, which joins the mesh.
 		DNS string `yaml:"dns" validate:"omitempty,fqdn"`
 
-		// DNSZone is the mesh DNS domain peers resolve under — NetBird
-		// Mgmt's --dns-domain, e.g. "mesh.acme.com". Operator-supplied, no
-		// default. Required for cluster.type=vpn and for workload clusters
-		// that join a mesh; absent on workload clusters that don't. Used to
-		// create the DNS zone on NetBird, to drive --dns-domain on VPN
-		// clusters, and to add the kubernetes.<dnsZone> apiserver cert SAN.
+		// DNSZone is the mesh DNS domain peers resolve under, e.g.
+		// "mesh.acme.com". It has no default, and validation doesn't check
+		// that it's there: set it on every cluster in a mesh. VPN clusters
+		// pass it to NetBird Mgmt as --dns-domain. The netbird-operator's
+		// network router, which exposes services to the mesh, is only
+		// installed when it's set, and needs a DNS zone of that name, which
+		// you create in the NetBird dashboard.
 		DNSZone string `yaml:"dnsZone" validate:"omitempty,fqdn|hostname_rfc1123"`
 
 		// StunDNS is the public hostname Coturn answers STUN queries
@@ -355,7 +377,8 @@ type (
 		MountPath string       `yaml:"mountPath" validate:"notblank"`
 		PathType  HostPathType `yaml:"pathType"  validate:"required"`
 
-		// Whether the mount should be read-only.
+		// Whether the mount should be read-only. Setting it to false has no effect yet: it's read as
+		// unset, and becomes true.
 		ReadOnly bool `yaml:"readOnly" default:"true"`
 	}
 
@@ -395,13 +418,15 @@ type (
 		CPU    uint32 `validate:"required"`
 		Memory uint32 `validate:"required"`
 
-		// Minimum number of replicas in the nodegroup.
+		// Minimum number of replicas in the nodegroup. HCloud node groups need at least 1.
 		MinSize uint `yaml:"minSize" validate:"required"`
 
 		// Maximum number of replicas in the nodegroup.
 		Maxsize uint `yaml:"maxSize" validate:"required"`
 	}
 
+	// CloudConfig holds the provider's settings. Set exactly one of aws, azure, hetzner, bare-metal,
+	// byoh and local: with more than one, clusteraid uses the first in that order.
 	CloudConfig struct {
 		AWS     *AWSConfig     `yaml:"aws"`
 		Azure   *AzureConfig   `yaml:"azure"`
@@ -412,9 +437,17 @@ type (
 		BYOH      *BYOHConfig      `yaml:"byoh"`
 		Local     *LocalConfig     `yaml:"local"`
 
+		// Backups, and what `cluster recover` rebuilds the cluster from. Not supported on AKS.
 		DisasterRecovery *DisasterRecoveryConfig `yaml:"disasterRecovery"`
 	}
 
+	// DisasterRecoveryConfig says where the cluster's backups go.
+	//
+	// veleroBackups is for Velero's volume backups, on AWS and Azure: clusteraid doesn't install
+	// Velero with the other providers. sealedSecretsBackups is for the backups of the sealed-secrets
+	// keys, which `cluster recover` needs. On Azure, name the buckets velero-backups and
+	// sealed-secrets-backups. Elsewhere, AWS included, the key backup only runs with keys under
+	// disasterRecovery.sealedSecretsBackups in secrets.yaml.
 	DisasterRecoveryConfig struct {
 		// VeleroBackups is where Velero keeps its backups, on AWS and Azure.
 		VeleroBackups VeleroBackupsConfig `yaml:"veleroBackups"`
@@ -472,7 +505,8 @@ type (
 		// when UseSSHAgent is false, and asked for on a terminal if
 		// empty; ignored when UseSSHAgent is true (the agent owns
 		// the private key — yubikey case — so there's nothing on
-		// disk to point at).
+		// disk to point at). The key must be in OpenSSH format and
+		// have no passphrase.
 		PrivateKeyFilePath string `yaml:"privateKeyFilePath"`
 
 		// UseSSHAgent flips the SSH key sourcing from "read a file
@@ -490,6 +524,10 @@ type (
 		Fingerprint string
 	}
 
+	// KubePrometheusConfig picks the kube-prometheus release (version), for example v0.19.0. It must
+	// support the cluster's Kubernetes version. Unset, clusteraid uses the newest one that does.
+	//
+	// grafanaURL is Grafana's root URL. It's only used when version is set too.
 	KubePrometheusConfig struct {
 		Version    string `yaml:"version"`
 		GrafanaURL string `yaml:"grafanaURL"`
@@ -505,6 +543,11 @@ type ObmondoConfig = render.ObmondoConfig
 
 // AWS specific.
 type (
+	// AWSConfig holds the AWS provider's settings. Without eks, sshKeyName (an EC2 key pair in the
+	// region) and controlPlane are required.
+	//
+	// vpcID isn't used yet: a new VPC is always created. Setting bastionEnabled to false has no effect
+	// yet either: it's read as unset, and becomes true.
 	AWSConfig struct {
 		Region string `yaml:"region" validate:"notblank"`
 
@@ -531,6 +574,8 @@ type (
 		AMI                AMIConfig `yaml:"ami"                                          validate:"required"`
 	}
 
+	// AWSAutoScalableNodeGroup is a group of EC2 workers. Without eks, ami and sshKeyName are required,
+	// and the AMI must match the instance type's CPU architecture. rootVolumeSize is in GB.
 	AWSAutoScalableNodeGroup struct {
 		AutoScalableNodeGroup `yaml:",inline"`
 
@@ -547,6 +592,9 @@ type (
 
 // Azure specific.
 type (
+	// AzureConfig holds the Azure provider's settings. Without aks, all of aadApplication,
+	// storageAccount, workloadIdentity, sshPublicKey, canonicalUbuntuImage and controlPlane are
+	// required.
 	AzureConfig struct {
 		TenantID       string          `yaml:"tenantID"       validate:"notblank"`
 		SubscriptionID string          `yaml:"subscriptionID" validate:"notblank"`
@@ -565,6 +613,7 @@ type (
 		// pkg/config/parser/validate.go (validateAzureConfig).
 		AKS bool `yaml:"aks"`
 
+		// Name of the storage account created for the cluster's OIDC provider and its backups.
 		StorageAccount string `yaml:"storageAccount"`
 
 		WorkloadIdentity *WorkloadIdentity `yaml:"workloadIdentity"`
@@ -578,6 +627,7 @@ type (
 	}
 
 	AADApplication struct {
+		// Object ID of the application's service principal, not its client ID.
 		PrincipalID string `yaml:"principalID" validate:"notblank"`
 	}
 
@@ -595,6 +645,7 @@ type (
 		SKU   string `yaml:"sku"   validate:"notblank"`
 	}
 
+	// AzureControlPlane sizes the control-plane VMs. diskSizeGB must be more than 100.
 	AzureControlPlane struct {
 		LoadBalancerType string `yaml:"loadBalancerType" validate:"notblank"        default:"Public"`
 		DiskSizeGB       uint32 `yaml:"diskSizeGB"       validate:"required,gt=100"`
@@ -625,7 +676,9 @@ type (
 		*/
 		Mode string `yaml:"mode" default:"hcloud" validate:"notblank,oneof=bare-metal hcloud hybrid"`
 
-		// Details about the VPN cluster you have in HCloud.
+		// The VPN cluster this workload cluster is reached through, when you have one in HCloud. Its
+		// servers are attached to this cluster's network, and the load balancers of its
+		// Services get no public address. Ignored on VPN clusters.
 		HCloudVPNCluster *HCloudVPNClusterConfig `yaml:"hcloudVPNCluster"`
 
 		// Details about the SSH keypair which will be used to SSH into the HCloud or / and Hetzner
@@ -648,6 +701,7 @@ type (
 	}
 
 	HCloudVPNClusterConfig struct {
+		// The VPN cluster's cluster.name.
 		Name string `yaml:"name" validate:"notblank"`
 	}
 
@@ -657,6 +711,7 @@ type (
 	}
 
 	HCloudConfig struct {
+		// Hetzner network zone, for example eu-central. Not a location like hel1.
 		Zone      string `yaml:"zone"      validate:"notblank"`
 		ImageName string `yaml:"imageName" validate:"notblank" default:"ubuntu-26.04"`
 
@@ -677,6 +732,9 @@ type (
 	}
 
 	HetznerBareMetalConfig struct {
+		// Erase every disk on each server before the OS is installed. An OS upgrade reinstalls the
+		// servers too, so set it back to false after the first install: it would erase the Ceph and
+		// ZFS data.
 		WipeDisks    bool               `yaml:"wipeDisks"    default:"false"`
 		InstallImage InstallImageConfig `yaml:"installImage"`
 
@@ -703,6 +761,8 @@ type (
 		VG0       VG0Config `yaml:"vg0"`
 	}
 
+	// VG0Config sizes vg0, the LVM volume group the OS is installed in, and the root volume inside it.
+	// Both are in GB.
 	VG0Config struct {
 		Size           int `yaml:"size"           validate:"notblank" default:"80"`
 		RootVolumeSize int `yaml:"rootVolumeSize" validate:"notblank" default:"50"`
@@ -798,23 +858,38 @@ type (
 		StoragePlan storagetypes.StoragePlan `yaml:"-"`
 	}
 
+	// HetznerBareMetalControlPlaneEndpoint is the IP address of the Kubernetes API (host). Set
+	// isFailoverIP when it's a Hetzner failover IP: clusteraid then points it at the first control-plane
+	// server, and installs the hetzner-robot app, which keeps it on a working one.
 	HetznerBareMetalControlPlaneEndpoint struct {
 		IsFailoverIP bool   `yaml:"isFailoverIP"`
 		Host         string `yaml:"host"         validate:"ip"`
 	}
 
+	// HCloudControlPlaneLoadBalancer sets up the load balancer in front of the Kubernetes API. enabled
+	// must be true, even for a single-node cluster, which gets no load balancer. region is a Hetzner
+	// location, for example hel1.
 	HCloudControlPlaneLoadBalancer struct {
 		Enabled bool   `yaml:"enabled" validate:"required"`
 		Region  string `yaml:"region"  validate:"notblank"`
 
 		// Endpoint is the FQDN clients use to reach kube-apiserver
 		// (CAPI's controlPlaneEndpoint.host, kubeadm cert SAN,
-		// kubeconfig server URL). Optional: when omitted, the LB
-		// private IP is used as the control-plane endpoint directly
-		// (no public interface, no DNS wait). When set, the LB gets
-		// a public interface during bootstrap and clusteraid waits
-		// for the operator's DNS A-record to land before continuing.
-		// DNS resolution is the operator's responsibility.
+		// kubeconfig server URL). DNS resolution is the operator's
+		// responsibility.
+		//
+		// Required for a single-node cluster (one control-plane
+		// replica, no HCloud node groups, no hcloudVPNCluster, mode
+		// hcloud): point it at the node's public IP.
+		//
+		// Optional for other VPN clusters, and for workload clusters
+		// with hcloudVPNCluster: when omitted, the LB private IP is
+		// used as the control-plane endpoint directly (no public
+		// interface, no DNS wait). When set, the LB gets a public
+		// interface during bootstrap and clusteraid waits for the
+		// operator's DNS A-record to land before continuing.
+		//
+		// Ignored for the remaining workload clusters.
 		Endpoint string `yaml:"endpoint" validate:"omitempty,fqdn"`
 	}
 
@@ -835,7 +910,7 @@ type (
 		// You can browse all available HCloud machine types here : https://hetzner.com/cloud.
 		MachineType string `yaml:"machineType" validate:"notblank"`
 
-		// The root volume size for each HCloud machine.
+		// Leave it out: clusteraid sets it to the machine type's disk size, whatever you write here.
 		RootVolumeSize uint32 `yaml:"rootVolumeSize" validate:"required"`
 	}
 
@@ -851,6 +926,8 @@ type (
 		StoragePlan storagetypes.StoragePlan `yaml:"-"`
 	}
 
+	// HetznerBareMetalHost is one server: its ID in Hetzner Robot, and the address it gets on the
+	// vSwitch, a free one in vSwitch.subnetCIDRBlock.
 	HetznerBareMetalHost struct {
 		ServerID  string `yaml:"serverID"  validate:"notblank"`
 		PrivateIP string `yaml:"privateIP" validate:"ipv4"`
@@ -889,6 +966,8 @@ type (
 		MaxPods        *int32            `yaml:"maxPods,omitempty"`
 	}
 
+	// BareMetalSSHConfig says how to SSH into the hosts, as root. With neither privateKeyFilePath nor
+	// useSSHAgent, the SSH agent is used.
 	BareMetalSSHConfig struct {
 		Port              uint `yaml:"port"    validate:"required" default:"22"`
 		*SSHKeyPairConfig `     yaml:",inline"`
@@ -915,10 +994,13 @@ type (
 		Hosts []*BareMetalHost `yaml:"hosts" validate:"required"`
 	}
 
+	// BareMetalHost needs publicAddress, privateAddress or both. clusteraid SSHes to the public one
+	// first.
 	BareMetalHost struct {
 		PublicAddress  *string `yaml:"publicAddress"  validate:"notblank"`
 		PrivateAddress *string `yaml:"privateAddress" validate:"notblank"`
 
+		// Overrides the top-level SSH settings for this host.
 		SSH *BareMetalSSHConfig `yaml:"ssh"`
 	}
 )

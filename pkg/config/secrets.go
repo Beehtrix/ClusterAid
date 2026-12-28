@@ -17,8 +17,8 @@ type (
 
 	// DisasterRecoveryCredentials holds the keys for the backup buckets.
 	DisasterRecoveryCredentials struct {
-		// SealedSecretsBackups reads the sealed-secrets key backups. With no encryption on
-		// those backups, these keys are the only lock on them.
+		// SealedSecretsBackups writes the sealed-secrets key backups, and reads them back in a
+		// recovery. With no encryption on those backups, these keys are the only lock on them.
 		SealedSecretsBackups *S3Credentials `yaml:"sealedSecretsBackups"`
 
 		// DatabaseBackups writes the database backups, and reads them back in a recovery.
