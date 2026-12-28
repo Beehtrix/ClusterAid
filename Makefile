@@ -67,7 +67,7 @@ check-licenses: ## Reject runtime dependencies outside the approved license list
 	@go run ./tools/licensecheck --check
 
 .PHONY: run-generators
-run-generators: ## Generate config artifacts
+run-generators: ## Generate config artifacts and the CLI reference
 	@go run ./tools/generators/cmd \
 		./pkg/config/general.go ./pkg/config/secrets.go
 
@@ -108,12 +108,12 @@ check-kubeaid-charts: ## Render clusteraid's values with the charts of the KubeA
 check-generated: ## Check that generated config artifacts are up to date with the config structs
 	@go run ./tools/generators/cmd \
 		./pkg/config/general.go ./pkg/config/secrets.go
-	@if ! git diff --quiet -- docs/reference/config-reference.md cmd/kubeaid-core/root/config/templates; then \
+	@if ! git diff --quiet -- docs/reference/config-reference.md docs/reference/cli-reference.md cmd/kubeaid-core/root/config/templates; then \
 		echo ""; \
 		echo "Generated config artifacts are out of date relative to pkg/config."; \
 		echo "Run 'make run-generators' locally and commit the regenerated files."; \
 		echo ""; \
-		git --no-pager diff --stat -- docs/reference/config-reference.md cmd/kubeaid-core/root/config/templates; \
+		git --no-pager diff --stat -- docs/reference/config-reference.md docs/reference/cli-reference.md cmd/kubeaid-core/root/config/templates; \
 		exit 1; \
 	fi
 	@echo "Generated config artifacts are up to date with pkg/config"
