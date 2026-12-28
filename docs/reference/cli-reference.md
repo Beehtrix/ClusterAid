@@ -10,7 +10,7 @@ These work with every command.
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--cluster-name` | string |  | Name of the cluster whose config to use, from ~/.config/clusteraid/<name>/configs. Needed only when several clusters have a saved config — with exactly one, it is used automatically (ignored when --configs-directory is given) |
+| `--cluster-name` | string |  | Name of the cluster whose config to use, from ~/.config/clusteraid/\<name>/configs. Needed only when several clusters have a saved config — with exactly one, it is used automatically (ignored when --configs-directory is given) |
 | `--configs-directory` | string |  | Directory holding the general and secrets config files; every output of the run (kubeconfigs, logs, k3d config) lands in it too. Default: the cluster's own directory under ~/.config/clusteraid, picked via --cluster-name |
 | `--debug` | bool | `false` | Generate debug logs |
 
@@ -65,7 +65,7 @@ clusteraid cluster [flags]
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-<cluster-name> (from general.yaml) |
+| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-\<cluster-name> (from general.yaml) |
 | `--skip-pr-workflow` | bool | `false` | Skip the PR workflow and let KubeAid Bootstrap Script push changes directly to the default branch |
 
 ### `clusteraid cluster bootstrap`
@@ -78,8 +78,8 @@ clusteraid cluster bootstrap [flags]
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--certname` | string |  | Certname the Obmondo token was issued for, as <cluster>.<customer-id> (also read from CLUSTERAID_CERTNAME) |
-| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-<cluster-name> (from general.yaml) |
+| `--certname` | string |  | Certname the Obmondo token was issued for, as \<cluster>.\<customer-id> (also read from CLUSTERAID_CERTNAME) |
+| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-\<cluster-name> (from general.yaml) |
 | `--obmondo-api-url` | string | `https://api.obmondo.com/api` | Obmondo API to fetch the cluster configuration from |
 | `--skip-clusterctl-move` | bool | `false` | Skip executing the 'clusterctl move' command |
 | `--skip-monitoring-setup` | bool | `false` | Skip KubePrometheus installation |
@@ -96,7 +96,7 @@ clusteraid cluster delete [flags]
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-<cluster-name> (from general.yaml) |
+| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-\<cluster-name> (from general.yaml) |
 | `--skip-pr-workflow` | bool | `false` | Skip the PR workflow and let KubeAid Bootstrap Script push changes directly to the default branch |
 | `-y`, `--yes` | bool | `false` | Delete without asking. Without a terminal, nothing is deleted unless this is set |
 
@@ -110,7 +110,7 @@ clusteraid cluster delete main [flags]
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-<cluster-name> (from general.yaml) |
+| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-\<cluster-name> (from general.yaml) |
 | `--skip-pr-workflow` | bool | `false` | Skip the PR workflow and let KubeAid Bootstrap Script push changes directly to the default branch |
 | `-y`, `--yes` | bool | `false` | Delete without asking. Without a terminal, nothing is deleted unless this is set |
 
@@ -124,7 +124,7 @@ clusteraid cluster delete management [flags]
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-<cluster-name> (from general.yaml) |
+| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-\<cluster-name> (from general.yaml) |
 | `--skip-pr-workflow` | bool | `false` | Skip the PR workflow and let KubeAid Bootstrap Script push changes directly to the default branch |
 | `-y`, `--yes` | bool | `false` | Delete without asking. Without a terminal, nothing is deleted unless this is set |
 
@@ -141,7 +141,7 @@ clusteraid cluster recover [flags]
 | `--kind` | string |  | What to recover: disaster-recovery, control-plane, restore-in-place or drill (asked when omitted; disaster-recovery with --yes) |
 | `--kubeaid-config-folder` | string |  | The cluster's folder under k8s/ in kubeaid-config, when it isn't the cluster's name |
 | `--kubeaid-config-url` | string |  | kubeaid-config repository to fetch general.yaml from, when this machine has none |
-| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-<cluster-name> (from general.yaml) |
+| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-\<cluster-name> (from general.yaml) |
 | `--skip-pr-workflow` | bool | `false` | Skip the PR workflow and let KubeAid Bootstrap Script push changes directly to the default branch |
 | `-y`, `--yes` | bool | `false` | Delete what the run leaves on this machine (the k3d management cluster and the temp folder) without asking |
 
@@ -168,7 +168,7 @@ clusteraid cluster status [flags]
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--kubeconfig` | string |  | Kubeconfig to read the cluster with. Default: the one bootstrap wrote for this cluster. The cluster's config directory is still needed |
-| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-<cluster-name> (from general.yaml) |
+| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-\<cluster-name> (from general.yaml) |
 | `-o`, `--output` | string |  | Output format. Only "json" is supported; omit for human-readable output |
 | `--skip-pr-workflow` | bool | `false` | Skip the PR workflow and let KubeAid Bootstrap Script push changes directly to the default branch |
 
@@ -182,7 +182,7 @@ clusteraid cluster sync [flags]
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-<cluster-name> (from general.yaml) |
+| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-\<cluster-name> (from general.yaml) |
 | `--skip-pr-workflow` | bool | `false` | Skip the PR workflow and let KubeAid Bootstrap Script push changes directly to the default branch |
 | `-y`, `--yes` | bool | `false` | Skip the upfront confirmation prompt; disruptive steps still ask separately |
 
@@ -196,7 +196,7 @@ clusteraid cluster test [flags]
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-<cluster-name> (from general.yaml) |
+| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-\<cluster-name> (from general.yaml) |
 | `--skip-pr-workflow` | bool | `false` | Skip the PR workflow and let KubeAid Bootstrap Script push changes directly to the default branch |
 
 ### `clusteraid cluster upgrade`
@@ -209,7 +209,7 @@ clusteraid cluster upgrade [flags]
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-<cluster-name> (from general.yaml) |
+| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-\<cluster-name> (from general.yaml) |
 | `--skip-pr-workflow` | bool | `false` | Skip the PR workflow and let KubeAid Bootstrap Script push changes directly to the default branch |
 
 ### `clusteraid config`
@@ -268,7 +268,7 @@ clusteraid devenv [flags]
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-<cluster-name> (from general.yaml) |
+| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-\<cluster-name> (from general.yaml) |
 
 ### `clusteraid devenv create`
 
@@ -280,7 +280,7 @@ clusteraid devenv create [flags]
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-<cluster-name> (from general.yaml) |
+| `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-\<cluster-name> (from general.yaml) |
 | `--skip-monitoring-setup` | bool | `false` | Skip KubePrometheus installation |
 | `--skip-pr-workflow` | bool | `false` | Skip the PR workflow and let KubeAid Bootstrap Script push changes directly to the default branch |
 

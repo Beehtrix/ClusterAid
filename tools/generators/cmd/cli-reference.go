@@ -90,7 +90,8 @@ func writeFlagsTable(b *strings.Builder, flags, skip *pflag.FlagSet) {
 		if f.DefValue != "" && f.DefValue != "[]" {
 			defaultValue = "`" + f.DefValue + "`"
 		}
-		usage := strings.NewReplacer("|", `\|`, "\n", "<br>").Replace(f.Usage)
+		// GitHub drops an unescaped <placeholder> as an unknown HTML tag.
+		usage := strings.NewReplacer("|", `\|`, "<", `\<`, "\n", "<br>").Replace(f.Usage)
 		fmt.Fprintf(&rows, "| %s | %s | %s | %s |\n", name, f.Value.Type(), defaultValue, usage)
 	})
 	if rows.Len() == 0 {
