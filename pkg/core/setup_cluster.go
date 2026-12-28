@@ -7,10 +7,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"path"
+	"strings"
 	"time"
 
 	argoCDV1Alpha1 "github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	"github.com/charmbracelet/lipgloss"
+	goGit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	coreV1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -33,6 +36,7 @@ import (
 	"github.com/Obmondo/clusteraid/pkg/utils/kubernetes"
 	"github.com/Obmondo/clusteraid/pkg/utils/logger"
 	"github.com/Obmondo/clusteraid/pkg/utils/progress"
+	"github.com/Obmondo/clusteraid/pkg/utils/templates"
 )
 
 type SetupClusterArgs struct {
@@ -211,10 +215,12 @@ func SetupCluster(ctx context.Context, args SetupClusterArgs) {
 
 	// Install and setup ArgoCD.
 	releaseArgoCD := bar.InProgress("Installing and configuring ArgoCD")
-	err := kubernetes.InstallAndSetupArgoCD(ctx, utils.GetClusterDir(), args.ClusterClient)
+	projectRoleToken, err := kubernetes.InstallAndSetupArgoCD(ctx, utils.GetClusterDir(), args.ClusterClient)
 	releaseArgoCD()
 	assert.AssertErrNil(ctx, err, "Failed installing and setting up ArgoCD")
 	bar.Substep("Installed and configured ArgoCD")
+
+	sealProjectRoleToken(ctx, args, projectRoleToken)
 
 	// Create the capi-cluster / capi-cluster-<customer-id> namespace, where the 'cloud-credentials'
 	// Kubernetes Secret will get created.
@@ -781,6 +787,67 @@ func managementClusterRootChildResources() []*argoCDV1Alpha1.SyncOperationResour
 		})
 	}
 	return resources
+}
+
+// Tests replace these.
+var (
+	projectRoleTemplateValuesFn = getTemplateValues
+	sealIfPlaintextChangedFn    = kubernetes.SealIfPlaintextChanged
+)
+
+// oldestProjectRoleKubeAidVersion is the first KubeAid whose argo-cd chart takes
+// kubeaidAppProject.roles.
+const oldestProjectRoleKubeAidVersion = "42.1.0"
+
+// sealProjectRoleToken seals the kubeaid-agent project-role JWT into kubeaid-config before the
+// secrets app syncs, so git owns the Secret the agent reads, and Sealed Secrets doesn't put an
+// older token back. It runs on `cluster recover` too: there the new ArgoCD issued a new token.
+// The token is empty when the Obmondo integration is off.
+func sealProjectRoleToken(ctx context.Context, args SetupClusterArgs, token string) {
+	if token == "" || !sealsProjectRoleToken(args.ClusterType, globals.CloudProviderName) {
+		return
+	}
+	templateValues := projectRoleTemplateValuesFn(ctx)
+	templateValues.ArgoCDProjectRoleToken = token
+	if !templateValues.KubeAidAppProjectTakesRoles {
+		slog.WarnContext(ctx, "This KubeAid can't keep the kubeaid-agent ArgoCD role in git, so a sync of the argocd app can remove it. Upgrade KubeAid",
+			slog.String("oldest-version", oldestProjectRoleKubeAidVersion))
+	}
+	err := commitToKubeAidConfigFn(ctx, args.SkipPRWorkflow, "sealed the kubeaid-agent ArgoCD token",
+		sealProjectRoleTokenFile(templateValues, args.IsPartOfDisasterRecovery))
+	assert.AssertErrNil(ctx, err, "Failed sealing the kubeaid-agent ArgoCD token into kubeaid-config")
+	progress.FromCtx(ctx).Substep("Sealed kubeaid-agent ArgoCD project-role token into kubeaid-config")
+}
+
+// sealProjectRoleTokenFile seals sealed-secrets/obmondo/argocd-project-role-kubeaid-agent.yaml.
+// A token that didn't change leaves the file as it is. A bootstrap has just rendered the files
+// that hold the role; a recovery doesn't render, so there the role is added to them. An older
+// KubeAid's chart doesn't take the role.
+func sealProjectRoleTokenFile(templateValues *TemplateValues, recovering bool) clusterFolderChange {
+	return func(ctx context.Context, clusterDir, _ string, _ *goGit.Worktree) error {
+		if recovering && templateValues.KubeAidAppProjectTakesRoles {
+			if err := addProjectRole(ctx, clusterDir); err != nil {
+				return fmt.Errorf("adding the kubeaid-agent role: %w", err)
+			}
+		}
+
+		destinationFilePath := path.Join(clusterDir,
+			strings.TrimSuffix(constants.ArgoCDProjectRoleSecretTemplateName, ".tmpl"))
+		if err := utils.CreateIntermediateDirsForFile(destinationFilePath); err != nil {
+			return fmt.Errorf("creating the directories for %s: %w", destinationFilePath, err)
+		}
+		plaintext := templates.ParseAndExecuteTemplate(ctx, &KubeaidConfigFileTemplates,
+			path.Join("templates/", constants.ArgoCDProjectRoleSecretTemplateName), templateValues)
+		return sealIfPlaintextChangedFn(ctx, destinationFilePath, plaintext)
+	}
+}
+
+// sealsProjectRoleToken reports whether this cluster's kubeaid-agent token goes into
+// kubeaid-config. A cloud bootstrap's management cluster is temporary: its ArgoCD
+// issued the token, so the main cluster's ArgoCD would reject it, and sealing it
+// costs an extra pull request. On Local, the management cluster is the cluster.
+func sealsProjectRoleToken(clusterType, provider string) bool {
+	return clusterType != constants.ClusterTypeManagement || provider == constants.CloudProviderLocal
 }
 
 // kubeAidChecked says cloneAndCheckKubeAid cloned and checked KubeAid in this run, at
