@@ -30,7 +30,7 @@ const (
     logicalbackup: {enabled: true, provider: s3, secretName: mongo-backup, awsAccessKeyIdSecretName: mongo-backup,
       s3bucket: acme-dumps, s3backuppath: graylog, s3endpoint: "https://s3.acme.test"}
 `
-	openSearchBackupValues = `backup: {enable: true, image: "ghcr.io/obmondo/opensearch-curator:latest", repository: acme-snapshots, retention: 30,
+	openSearchBackupValues = `backup: {enable: true, repository: acme-snapshots, retention: 30,
   labels: {app: curator}}
 opensearch:
   config:
@@ -109,6 +109,20 @@ func TestKubeAidDumps(t *testing.T) {
 	})
 }
 
+// An app that only turns its dumps on gets ones of its own database, in a folder of its own.
+func TestKubeAidDumpsByDefault(t *testing.T) {
+	useRecoveryConfig(t, constants.OldestDatabaseRecoveryKubeAidVersion)
+	values := strings.Replace(giteaBackupValues, ",\n      s3bucketscopesuffix: gitea, usePgDump: true", "", 1)
+	require.NotEqual(t, giteaBackupValues, values)
+
+	data, err := findData(context.Background(), kubeAidDumpRepos(t, map[string]string{"gitea": values}))
+	require.NoError(t, err)
+	require.Len(t, data.dumps, 1, "%+v", data.unrestored)
+	assert.Equal(t, "cnpg/gitea/logical_backups/", data.dumps[0].folder)
+	_, isPgDump := data.dumps[0].parseName("1796518800.dump.gz")
+	assert.True(t, isPgDump)
+}
+
 // What recover can't confirm stays planned, with the reason.
 func TestKubeAidDumpsThatStayPlanned(t *testing.T) {
 	useRecoveryConfig(t, constants.OldestDatabaseRecoveryKubeAidVersion)
@@ -123,8 +137,8 @@ func TestKubeAidDumpsThatStayPlanned(t *testing.T) {
 		"another server": {
 			"gitea", strings.Replace(giteaBackupValues, "usePgDump: true", "host: db.acme.test", 1), enginePostgres, "another server",
 		},
-		"an image that's gone": {
-			"opensearch", strings.Replace(openSearchBackupValues, `image: "ghcr.io/obmondo/opensearch-curator:latest", `, "", 1),
+		"another curator image": {
+			"opensearch", strings.Replace(openSearchBackupValues, "enable: true", "enable: true, image: acme/curator", 1),
 			engineOpenSearch, "doesn't know its backup job",
 		},
 	} {
