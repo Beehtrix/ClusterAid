@@ -19,7 +19,6 @@ import (
 	"github.com/docker/docker/pkg/stdcopy"
 	goGit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/transport"
-	yqCmdLib "github.com/mikefarah/yq/v4/cmd"
 
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
@@ -121,18 +120,10 @@ func SetupKubeAidConfig(ctx context.Context, args SetupKubeAidConfigArgs) {
 		if mainClusterProvisioned {
 			ciliumValuesFilePath := path.Join(clusterDir, "argocd-apps/values-cilium.yaml")
 
-			yqCmd := yqCmdLib.New()
-			yqCmd.SetArgs([]string{
-				"--in-place", "--yaml-output", "--yaml-roundtrip",
-
-				fmt.Sprintf(
-					"(.cilium.k8sServiceHost) = \"%s\" | (.cilium.k8sServicePort) = \"%s\"",
-					mainClusterEndpoint.Hostname(), mainClusterEndpoint.Port(),
-				),
-
-				ciliumValuesFilePath,
-			})
-			err := yqCmd.ExecuteContext(ctx)
+			err := yqEdit(ctx, ciliumValuesFilePath, fmt.Sprintf(
+				"(.cilium.k8sServiceHost) = \"%s\" | (.cilium.k8sServicePort) = \"%s\"",
+				mainClusterEndpoint.Hostname(), mainClusterEndpoint.Port(),
+			))
 			assert.AssertErrNil(
 				ctx, err,
 				"Failed updating main cluster's API server endpoint, in values-cilium.yaml file",
