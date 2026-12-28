@@ -624,8 +624,12 @@ func compareSemantic(a, b string) int {
 	return 0
 }
 
+// retryDelay is how long fetch waits before it tries again.
+var retryDelay = 5 * time.Second
+
 // fetch GETs url, with GITHUB_TOKEN for the GitHub API when it's set : CI shares the
-// unauthenticated rate limit with other jobs.
+// unauthenticated rate limit with other jobs. It tries server errors, like GitHub's
+// occasional 503, up to three times.
 func fetch(ctx context.Context, url string) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
@@ -635,6 +639,11 @@ func fetch(ctx context.Context, url string) ([]byte, error) {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
 	response, err := http.DefaultClient.Do(request)
+	for try := 1; try < 3 && err == nil && response.StatusCode >= http.StatusInternalServerError; try++ {
+		response.Body.Close()
+		time.Sleep(retryDelay)
+		response, err = http.DefaultClient.Do(request)
+	}
 	if err != nil {
 		return nil, err
 	}

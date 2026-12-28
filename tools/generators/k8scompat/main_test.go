@@ -4,6 +4,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 
@@ -164,4 +166,44 @@ func TestHighestRelease(t *testing.T) {
 
 	_, err = highestRelease([]byte(`[]`))
 	require.Error(t, err)
+}
+
+func TestFetchRetriesServerErrors(t *testing.T) {
+	delay := retryDelay
+	retryDelay = 0
+	t.Cleanup(func() { retryDelay = delay })
+
+	for _, tt := range []struct {
+		name         string
+		status       int
+		failures     int
+		wantErr      bool
+		wantRequests int
+	}{
+		{name: "one server error", status: http.StatusServiceUnavailable, failures: 1, wantRequests: 2},
+		{name: "server errors only", status: http.StatusServiceUnavailable, failures: 9, wantErr: true, wantRequests: 3},
+		{name: "not found", status: http.StatusNotFound, failures: 9, wantErr: true, wantRequests: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests++
+				if requests <= tt.failures {
+					w.WriteHeader(tt.status)
+					return
+				}
+				_, _ = w.Write([]byte("page"))
+			}))
+			defer server.Close()
+
+			body, err := fetch(t.Context(), server.URL)
+			assert.Equal(t, tt.wantRequests, requests)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "page", string(body))
+		})
+	}
 }
