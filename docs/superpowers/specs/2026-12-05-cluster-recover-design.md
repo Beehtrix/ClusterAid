@@ -105,7 +105,7 @@ No KubeAid cluster has been fully recovered from its backups yet. When this desi
 | Steps | Sections 0–10 and the other kinds below, locked 2026-12-05. |
 | Changes go through git | Commit 1 sets the recovery settings: the Velero restore, the read-only bucket, the database settings and the new etcd snapshot folder. Commit 2 removes them and keeps the new backup folder. The CLI edits values files with yq, as `cluster upgrade` does, so it needs no Helm rendering. |
 | Database restores | Through the PR, with three rules: check point in time before offering it, one failed database never stops the others, prove restores in drills (2026-12-05). See "Database restore" below. |
-| Backup credentials | Saved in `secrets.yaml` when bootstrap sets backups up. Recovery uses the same, and asks only for what's missing (2026-12-07). Never opened from git. |
+| Backup credentials | Saved in `secrets.yaml` when bootstrap sets backups up. Recovery uses the same, and asks for them when the file is gone (2026-12-07). Never opened from git. |
 | Backups at bootstrap | When the operator turns backups on, bootstrap asks for two buckets and turns on the sealed-secrets key backup and a nightly Velero backup (2026-12-05). etcd snapshots come from a peer's work (TODO below). NetBird's and Keycloak's databases back up into the Velero bucket under `cnpg/`, so no third bucket is asked for (2026-12-07). See "Backups at bootstrap" below. |
 | Buckets | Any S3 store. Two buckets, each with its own keys: the backups bucket (Velero and the CLI's own databases) and the sealed-secrets bucket. |
 | Reaching the buckets | The CLI assumes the operator's machine and the new cluster can reach every bucket and kubeaid-config. Making that true (a public address, NetBird) is set up outside the CLI (2026-12-05). |
@@ -123,7 +123,7 @@ No KubeAid cluster has been fully recovered from its backups yet. When this desi
 | AWS and Azure | AWS moves to the same S3-with-keys setup as every provider, trading IAM roles for fixed keys; bucket names in `cloud.disasterRecovery` carry over. Azure keeps Blob storage in v1 (2026-12-07). Each key is scoped to its own bucket: an IAM user whose policy allows only that bucket, so a leaked key reaches nothing else. That's the price of one setup on every provider, and of the read-only keys drills depend on, which IAM roles would make awkward (2026-12-23). |
 | Restore in place | Databases only in v1; volumes later (2026-12-07). |
 | Backup encryption | None in v1. The key backup stays as today, gzipped and uploaded, and etcd snapshots aren't encrypted. Both are fixed together later, with the security work; until then each bucket's keys are the only lock (2026-12-07). |
-| New machine | Recovery checks `secrets.yaml`. If it's missing, the CLI asks for everything it should hold; if it's there, only for what's missing. Nothing is opened from git, and recovery never makes up a secret, because a new one wouldn't match the restored data (2026-12-07). |
+| New machine | Recovery checks `secrets.yaml`. If it's missing, the CLI asks for a copy of the file, or for the logins and bucket keys; what bootstrap generated is then read back from the SealedSecrets in kubeaid-config (2026-12-28). Recovery never makes up a secret, because a new one wouldn't match the restored data (2026-12-07). |
 | Old cluster off | Before disaster recovery's commit 1, the CLI checks the old nodes through the provider API. If any still run, it lists them and powers them off once the operator types the cluster name. If the API doesn't answer, the operator types the cluster name to confirm the nodes are off. "Control plane lost" runs the same check before it restores etcd (2026-12-15). It runs only before commit 1: on a rerun, nodes with the cluster's names may be the new ones (2026-12-23). See 6b. |
 | Drill keys | A drill asks for read-only keys for each bucket, and the CLI seals them into the drill's copy in place of every live bucket key. A backup job that still runs in the copy then fails instead of writing to the live buckets. The drill still turns backups off (2026-12-15). |
 | Backup alerts | When bootstrap turns backups on, it also turns on an alert for each: CNPG's own backup rules (KubeAid ships them off), the age of the newest sealed-secrets key backup, and Velero's backup age where KubeAid has no alert yet. The rules live in KubeAid's charts; the CLI switches them on (2026-12-15). Alerts for etcd snapshots come with the peer's work. |
@@ -147,7 +147,9 @@ The screens use the CLI's own style: huh forms, `printBox` summaries, and the me
 
 ### 0. Before the questions
 
-The config comes from `~/.config/clusteraid/demo-cluster/configs` (via `--cluster-name`) or from `--configs-directory`, as for every command. If `general.yaml` is missing (the laptop is gone, or another operator runs this), the CLI offers to fetch the copy bootstrap already commits as `clusteraid.general.yaml` (task 4). A cluster last bootstrapped before the rename has it as `kubeaid-cli.general.yaml`, so the CLI falls back to that name. Today every `cluster` command refuses to start without local config, so recover needs that gate opened. The folder in kubeaid-config can differ from the cluster name; if it isn't found, the CLI asks for it. Then the CLI checks `secrets.yaml`. If it's missing, the CLI asks for everything it should hold; if it's there, only for what's missing. That covers the provider credentials (on the same screens as `config generate`), the bucket keys, and the secrets bootstrap generated: NetBird's datastore key, relay and TURN passwords, and with managed Keycloak its admin password and NetBird's client secret. Recovery never makes up a secret, because a new one wouldn't match the restored data.
+The config comes from `~/.config/clusteraid/demo-cluster/configs` (via `--cluster-name`) or from `--configs-directory`, as for every command. If `general.yaml` is missing (the laptop is gone, or another operator runs this), the CLI offers to fetch the copy bootstrap already commits as `clusteraid.general.yaml` (task 4). A cluster last bootstrapped before the rename has it as `kubeaid-cli.general.yaml`, so the CLI falls back to that name. Today every `cluster` command refuses to start without local config, so recover needs that gate opened. The folder in kubeaid-config can differ from the cluster name; if it isn't found, the CLI asks for it. With a checkout of kubeaid-config as `--configs-directory`, or the cluster's folder in it, the CLI uses the committed copy there.
+
+Then the CLI looks for `secrets.yaml`: in the configs directory, the cluster's folder in the checkout, and the cluster's own directory under `~/.config/clusteraid`. If it's missing, the operator gives a copy of the file, or types the provider credentials (the same inputs as `config generate`) and the bucket keys. For the typed ones, the CLI reads the secrets bootstrap generated back from the SealedSecrets in kubeaid-config, opened with the backed-up sealed-secrets keys: NetBird's datastore key, relay and TURN passwords, and with managed Keycloak its admin password and NetBird's client secret. If one can't be read back, or a given file lacks one, the CLI names it and stops. Recovery never makes up a secret, because a new one wouldn't match the restored data. In a git checkout, the file goes to the cluster's own directory instead (2026-12-28).
 
 On a new machine, the CLI also needs, and checks before the first question:
 - **Git access to kubeaid-config:** an SSH key or agent that can read it, for the first fetch of `clusteraid.general.yaml`, and push to it, for commits 1 and 2. With the GitHub App, its login (kept in memory for the run) opens and merges the pull requests. If the branch needs signed commits, the signing key too.
@@ -166,16 +168,15 @@ A missing one stops the run here, before anything changes, with what to set up.
  ┃   k8s/demo-cluster/clusteraid.general.yaml, committed 2026-11-30
 ```
 
-Then, for each value `secrets.yaml` lacks:
+Then, without a `secrets.yaml`:
 
 ```text
- Recover · secrets.yaml
-
- ┃ secrets.yaml has no netbird.datastoreEncryptionKey.
- ┃ Bootstrap generated it, and NetBird's restored data is encrypted with it.
- ┃ Paste it from your copy of secrets.yaml or your password store
- ┃ > ••••••••••••
- ┃   I don't have it: make a new one (NetBird can't read its restored data)
+ ┃ demo-cluster has no secrets.yaml here. How do you want to give it?
+ ┃ Looked in:
+ ┃   ~/.config/clusteraid/demo-cluster/configs/secrets.yaml
+ ┃ > Read it from a file      your copy, for example from your password store
+ ┃   Type in what's needed    if you don't have the file any more
+ ┃   Stop                     nothing was changed
 ```
 
 Last, the CLI checks `forkURLs.kubeaid.version` in `general.yaml`. ClusterAid no longer writes Velero's plugin images: KubeAid's velero chart loads them, but only from the release that added this. A cluster still on an older KubeAid release would get Velero with no plugin, and the restore couldn't read any backup. So the CLI stops before changing anything and names the release to move to. That move is a normal reviewed PR, best made long before a disaster.
@@ -768,5 +769,5 @@ Task numbers match the session task list.
 - Check that Velero's data-mover restore and CNPG's recovery work with read-only keys; kopia may want to write lock files to its repository.
 - kubeaid-addons renders barman's S3 credentials only when `cloud: aws` is set, so any S3 store needs `cloud: aws` with kube2iam off. Barman also asks the store for server-side encryption (`encryption: AES256`); check that RustFS and other S3 stores accept it.
 - A bare-metal cluster's drill on Hetzner cloud: map storage classes for Velero's restore, and in the copy's database values.
-- In recovery, skip `FillMissingSecrets` (`pkg/config/parser/fill_secrets.go`) and ask for each missing field instead; the "make a new one" choice reuses its generators. Prepare must also let recover start without `secrets.yaml`.
+- In recovery, `FillMissingSecrets` (`pkg/config/parser/fill_secrets.go`) names a missing generated value and stops. Prepare lets recover start without `secrets.yaml`.
 - Keep the oldest KubeAid release ClusterAid works with in one place, and raise it whenever ClusterAid starts relying on a newer chart.

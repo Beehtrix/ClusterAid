@@ -42,7 +42,9 @@ On macOS `~/Library/Application Support/clusteraid/` replaces
 `XDG_CONFIG_HOME` is set.
 
 `secrets.yaml` holds cloud credentials and tokens. Never commit it to a Git
-repository or share it.
+repository or share it. When it isn't in the configs directory, a command also
+looks in `~/.config/clusteraid/<cluster>/configs/`, so a checkout of
+`kubeaid-config` works as `--configs-directory`.
 
 Whichever form you use for `config generate`, use the same form for every
 later command. A config written with `--configs-directory <dir>` is only

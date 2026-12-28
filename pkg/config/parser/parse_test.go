@@ -7,7 +7,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/creasty/defaults"
@@ -19,91 +18,6 @@ import (
 	"github.com/Obmondo/clusteraid/pkg/constants"
 	"github.com/Obmondo/clusteraid/pkg/globals"
 )
-
-func TestConfigFilesExist(t *testing.T) {
-	original := globals.ConfigsDirectory
-	t.Cleanup(func() { globals.ConfigsDirectory = original })
-
-	tests := []struct {
-		name    string
-		setup   func(t *testing.T) string
-		want    bool
-		wantErr bool
-	}{
-		{
-			name: "both files present",
-			setup: func(t *testing.T) string {
-				dir := t.TempDir()
-				require.NoError(t, os.WriteFile(
-					filepath.Join(dir, "general.yaml"), []byte(""), 0o600,
-				))
-				require.NoError(t, os.WriteFile(
-					filepath.Join(dir, "secrets.yaml"), []byte(""), 0o600,
-				))
-				return dir
-			},
-			want: true,
-		},
-		{
-			name: "general.yaml missing",
-			setup: func(t *testing.T) string {
-				dir := t.TempDir()
-				require.NoError(t, os.WriteFile(
-					filepath.Join(dir, "secrets.yaml"), []byte(""), 0o600,
-				))
-				return dir
-			},
-			want: false,
-		},
-		{
-			name: "secrets.yaml missing",
-			setup: func(t *testing.T) string {
-				dir := t.TempDir()
-				require.NoError(t, os.WriteFile(
-					filepath.Join(dir, "general.yaml"), []byte(""), 0o600,
-				))
-				return dir
-			},
-			want: false,
-		},
-		{
-			name: "neither file present",
-			setup: func(t *testing.T) string {
-				return t.TempDir()
-			},
-			want: false,
-		},
-		{
-			name: "ConfigsDirectory points at a regular file errors",
-			setup: func(t *testing.T) string {
-				p := filepath.Join(t.TempDir(), "not-a-dir")
-				require.NoError(t, os.WriteFile(p, []byte(""), 0o600))
-				return p
-			},
-			wantErr: true,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			globals.ConfigsDirectory = tc.setup(t)
-
-			got, err := ConfigFilesExist(globals.ConfigsDirectory)
-			if tc.wantErr {
-				require.Error(t, err)
-				assert.True(
-					t,
-					strings.Contains(err.Error(), "checking"),
-					"unexpected error message: %v",
-					err,
-				)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
 
 func TestDetectCloudProviderName(t *testing.T) {
 	tests := []struct {

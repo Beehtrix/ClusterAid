@@ -50,7 +50,7 @@ func ReadSealedSecrets(dir string) ([]sealedSecretsV1Aplha1.SealedSecret, error)
 		if !sealedSecretKindLine.Match(contents) {
 			continue
 		}
-		inFile, err := decodeSealedSecrets(contents)
+		inFile, err := DecodeSealedSecrets(contents)
 		if err != nil {
 			return nil, fmt.Errorf("parsing %s: %w", file, err)
 		}
@@ -65,7 +65,8 @@ func ReadSealedSecrets(dir string) ([]sealedSecretsV1Aplha1.SealedSecret, error)
 	return found, nil
 }
 
-func decodeSealedSecrets(contents []byte) ([]sealedSecretsV1Aplha1.SealedSecret, error) {
+// DecodeSealedSecrets reads the SealedSecrets in a manifest.
+func DecodeSealedSecrets(contents []byte) ([]sealedSecretsV1Aplha1.SealedSecret, error) {
 	var found []sealedSecretsV1Aplha1.SealedSecret
 	decoder := k8sYAML.NewYAMLOrJSONDecoder(bytes.NewReader(contents), 4096)
 	for {

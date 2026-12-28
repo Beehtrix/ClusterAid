@@ -22,8 +22,12 @@ You need:
 
 - **A terminal** on a machine that reaches the backup buckets, the git server and the cloud provider.
 - **Write access to `kubeaid-config`.** Recover reads the cluster's `general.yaml` from there when this machine has none.
+  With a checkout on this machine, point `--configs-directory` at the cluster's folder in it.
 - **The cluster's `secrets.yaml`**, with the cloud credentials and the keys of the backup buckets. It's never in git, so
-  keep a copy in a safe place outside the cluster.
+  keep a copy in a safe place outside the cluster. When it isn't on this machine, recover asks for your copy.
+- **Without that file, its values**: the cloud login and the keys of the backup buckets. Recover asks for them, and reads
+  the secrets that bootstrap generated back from `kubeaid-config`, with the sealed-secrets keys in the backups. If it can't
+  read one back, it names it and stops: a new one wouldn't match the restored data.
 - **KubeAid 42.1.0 or newer** in `general.yaml`.
 - **Someone who can merge pull requests** in `kubeaid-config`. There are up to three.
 - **Access to DNS**, in case the ingress IP changes.

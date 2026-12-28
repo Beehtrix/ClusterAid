@@ -4,6 +4,7 @@
 package globals
 
 import (
+	"cmp"
 	"io"
 	"path"
 
@@ -65,16 +66,26 @@ var (
 	CommandPath string
 )
 
+// Where the config files are, when they aren't general.yaml and secrets.yaml in ConfigsDirectory.
+var (
+	// GeneralConfigFileName is general.yaml's name in ConfigsDirectory. The copy bootstrap commits to
+	// kubeaid-config has another one.
+	GeneralConfigFileName = "general.yaml"
+
+	// SecretsDirectory holds secrets.yaml, when ConfigsDirectory doesn't.
+	SecretsDirectory string
+)
+
 // GeneralConfigFilePath is where general.yaml lives for this run.
 //
 // Derived from ConfigsDirectory, so it belongs here rather than in
 // pkg/config: that package holds the schema and must stay importable
 // without this one.
 func GeneralConfigFilePath() string {
-	return path.Join(ConfigsDirectory, "general.yaml")
+	return path.Join(ConfigsDirectory, GeneralConfigFileName)
 }
 
 // SecretsConfigFilePath is where secrets.yaml lives for this run.
 func SecretsConfigFilePath() string {
-	return path.Join(ConfigsDirectory, "secrets.yaml")
+	return path.Join(cmp.Or(SecretsDirectory, ConfigsDirectory), "secrets.yaml")
 }

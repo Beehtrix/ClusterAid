@@ -29,22 +29,22 @@ import (
 // command boundaries cleaner: `config generate` writes, `cluster
 // bootstrap` reads.
 func Prepare(ctx context.Context) error {
+	return prepare(ctx, nil)
+}
+
+// prepare is Prepare, and for `cluster recover` it also gets the config files this machine doesn't
+// have.
+func prepare(ctx context.Context, recovery *Recovery) error {
 	if err := parser.ResolveConfigsDirectory(ctx); err != nil {
 		failure.MarkConfigMistake()
 		return fmt.Errorf("resolving config source: %w", err)
 	}
 
-	exists, err := parser.ConfigFilesExist(globals.ConfigsDirectory)
-	if err != nil {
-		// Not a missing file, like a permission error: that may be a bug, so it's offered as one.
-		return fmt.Errorf("checking config files: %w", err)
+	given := globals.ConfigsDirectory
+	if err := getGeneralConfig(ctx, recovery); err != nil {
+		return err
 	}
-	if !exists {
-		failure.MarkConfigMistake()
-		return notFoundError(globals.ConfigsDirectory)
-	}
-
-	parser.ParseConfigFiles(ctx, globals.ConfigsDirectory)
+	parser.ParseGeneralConfig(ctx)
 
 	// The cluster is known now, and with it the one place every output of
 	// this run lands.
@@ -55,12 +55,52 @@ func Prepare(ctx context.Context) error {
 	constants.UseOutputsHome(home)
 	configureWorkspaceDirectory(home)
 
+	if err := getSecretsConfig(ctx, recovery, given); err != nil {
+		return err
+	}
+	parser.ParseSecretsConfig(ctx)
+
 	// The post-parse decision is the last word on where outputs live, the
 	// log included: wherever the pre-parse guess opened it, the log now
 	// moves next to the rest of the outputs. Every aligned flow hits the
 	// already-in-place no-op.
 	RelocateLogFile(ctx, constants.OutputLogsDirectory)
 
+	return nil
+}
+
+func getGeneralConfig(ctx context.Context, recovery *Recovery) error {
+	if recovery != nil {
+		return recovery.getGeneral(ctx)
+	}
+	found, err := findGeneralConfig("", nil)
+	if err != nil {
+		return err
+	}
+	if !found {
+		failure.MarkConfigMistake()
+		return notFoundError(globals.ConfigsDirectory)
+	}
+	return nil
+}
+
+func getSecretsConfig(ctx context.Context, recovery *Recovery, given string) error {
+	found, looked, err := findSecretsConfig(given)
+	if err != nil {
+		return err
+	}
+	if !found && recovery == nil {
+		failure.MarkConfigMistake()
+		return fmt.Errorf("%s has no secrets.yaml. %s", config.ParsedGeneralConfig.Cluster.Name, lookedIn(looked))
+	}
+	if !found {
+		if err := recovery.getSecrets(ctx, looked); err != nil {
+			return err
+		}
+	}
+	if recovery != nil || globals.SecretsDirectory != "" {
+		fmt.Fprintf(os.Stderr, "Using secrets.yaml from %s\n", failure.DisplayPath(filepath.Dir(globals.SecretsConfigFilePath())))
+	}
 	return nil
 }
 

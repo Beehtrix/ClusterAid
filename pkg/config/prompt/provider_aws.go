@@ -508,20 +508,7 @@ func (p *awsPrompter) RunCredentialsForm(cfg *PromptedConfig, _ *autoDetectedCon
 
 	haChoice := cfg.AWSCPReplicas != "1"
 
-	credGroup := huh.NewGroup(
-		huh.NewInput().
-			Title("Access Key ID:").
-			Value(&cfg.AWSAccessKeyID).
-			Validate(nonEmpty),
-		huh.NewInput().
-			Title("Secret Access Key:").
-			EchoMode(huh.EchoModePassword).
-			Value(&cfg.AWSSecretAccessKey).
-			Validate(nonEmpty),
-		huh.NewInput().
-			Title("Session Token (leave empty if not needed):").
-			Value(&cfg.AWSSessionToken),
-	).WithHide(!promptForKeys)
+	credGroup := huh.NewGroup(awsKeyInputs(cfg)...).WithHide(!promptForKeys)
 
 	haGroup := huh.NewGroup(
 		ui.NewConfirm().
@@ -629,20 +616,7 @@ func promptEKSAccess(cfg *PromptedConfig) error {
 		return err
 	}
 	return ui.NewForm(
-		huh.NewGroup(
-			huh.NewInput().
-				Title("Access Key ID:").
-				Value(&cfg.AWSAccessKeyID).
-				Validate(nonEmpty),
-			huh.NewInput().
-				Title("Secret Access Key:").
-				EchoMode(huh.EchoModePassword).
-				Value(&cfg.AWSSecretAccessKey).
-				Validate(nonEmpty),
-			huh.NewInput().
-				Title("Session Token (leave empty if not needed):").
-				Value(&cfg.AWSSessionToken),
-		).WithHide(!promptForKeys),
+		huh.NewGroup(awsKeyInputs(cfg)...).WithHide(!promptForKeys),
 		huh.NewGroup(
 			huh.NewInput().
 				Title("Region:").

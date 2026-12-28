@@ -82,6 +82,15 @@ func clusterQuestion(saved []string, picked *string) *huh.Select[string] {
 		Value(picked)
 }
 
+// askClusterFolder asks which cluster in a kubeaid-config checkout the run is about.
+func askClusterFolder(ctx context.Context, folders []string) (string, error) {
+	var picked string
+	err := ui.NewForm(huh.NewGroup(
+		huh.NewSelect[string]().Title("Which cluster?").Options(huh.NewOptions(folders...)...).Value(&picked),
+	)).RunWithContext(ctx)
+	return picked, err
+}
+
 func askClusterName(ctx context.Context) (string, error) {
 	var name string
 	err := ui.NewForm(huh.NewGroup(

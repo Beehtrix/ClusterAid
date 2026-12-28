@@ -12,6 +12,7 @@ import (
 	configSetup "github.com/Obmondo/clusteraid/pkg/config/setup"
 	"github.com/Obmondo/clusteraid/pkg/constants"
 	"github.com/Obmondo/clusteraid/pkg/core"
+	"github.com/Obmondo/clusteraid/pkg/utils"
 )
 
 var RecoverCmd = &cobra.Command{
@@ -38,18 +39,24 @@ var (
 )
 
 // prepareRecoverCommand is prepareClusterCommand for recover, which also starts on a machine
-// without the cluster's general.yaml: it fetches the copy bootstrap committed to kubeaid-config.
-// Unless a flag says which cluster, it asks.
+// without the cluster's config files. Unless a flag says which cluster, it asks.
 func prepareRecoverCommand(ctx context.Context) error {
 	if !recoverYes {
 		if err := configSetup.AskWhichCluster(ctx); err != nil {
 			return fmt.Errorf("choosing the cluster: %w", err)
 		}
 	}
-	if err := configSetup.FetchMissingGeneralConfig(ctx, recoverConfigSource); err != nil {
-		return fmt.Errorf("fetching general.yaml from kubeaid-config: %w", err)
+	if err := configSetup.PrepareRecover(ctx, configSetup.Recovery{
+		Source:         recoverConfigSource,
+		Yes:            recoverYes,
+		ReadKeyBackups: core.ReadSealedSecretsKeyBackups,
+	}); err != nil {
+		return fmt.Errorf("preparing config files: %w", err)
 	}
-	return prepareClusterCommand(ctx)
+	if err := utils.InitTempDir(ctx); err != nil {
+		return fmt.Errorf("initializing temp dir: %w", err)
+	}
+	return nil
 }
 
 func init() {

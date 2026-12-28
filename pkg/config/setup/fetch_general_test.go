@@ -49,9 +49,11 @@ func useFetchSeams(t *testing.T, repo configRepo, terminal bool, ask func(KubeAi
 
 	origOpen, origTerminal, origAsk := openConfigRepoFn, stdinIsTerminal, askSourceFn
 	origDirectory, origName := globals.ConfigsDirectory, globals.ClusterName
+	origFile, origSecrets := globals.GeneralConfigFileName, globals.SecretsDirectory
 	t.Cleanup(func() {
 		openConfigRepoFn, stdinIsTerminal, askSourceFn = origOpen, origTerminal, origAsk
 		globals.ConfigsDirectory, globals.ClusterName = origDirectory, origName
+		globals.GeneralConfigFileName, globals.SecretsDirectory = origFile, origSecrets
 	})
 
 	directory := filepath.Join(t.TempDir(), "configs")
@@ -75,23 +77,28 @@ func useFetchSeams(t *testing.T, repo configRepo, terminal bool, ask func(KubeAi
 	return directory
 }
 
+func getGeneral(source KubeAidConfigSource) error {
+	recovery := Recovery{Source: source}
+	return recovery.getGeneral(context.Background())
+}
+
 func writeSecrets(t *testing.T, directory string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(directory, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(directory, "secrets.yaml"), nil, 0o600))
 }
 
-func TestFetchMissingGeneralConfig(t *testing.T) {
+func TestGetGeneral(t *testing.T) {
 	source := KubeAidConfigSource{RepoURL: "git@example.com:org/kubeaid-config.git"}
 
 	t.Run("fetches clusteraid.general.yaml from the cluster's folder", func(t *testing.T) {
 		directory := useFetchSeams(t, mapRepo{
 			"k8s/demo/clusteraid.general.yaml":  "cluster:\n  name: demo\n",
-			"k8s/demo/kubeaid-cli.general.yaml": "older\n",
+			"k8s/demo/kubeaid-cli.general.yaml": "# older\n",
 		}, false, nil)
 		writeSecrets(t, directory)
 
-		require.NoError(t, FetchMissingGeneralConfig(context.Background(), source))
+		require.NoError(t, getGeneral(source))
 
 		content, err := os.ReadFile(filepath.Join(directory, "general.yaml"))
 		require.NoError(t, err)
@@ -102,14 +109,14 @@ func TestFetchMissingGeneralConfig(t *testing.T) {
 	})
 
 	t.Run("falls back to kubeaid-cli.general.yaml", func(t *testing.T) {
-		directory := useFetchSeams(t, mapRepo{"k8s/demo/kubeaid-cli.general.yaml": "older\n"}, false, nil)
+		directory := useFetchSeams(t, mapRepo{"k8s/demo/kubeaid-cli.general.yaml": "# older\n"}, false, nil)
 		writeSecrets(t, directory)
 
-		require.NoError(t, FetchMissingGeneralConfig(context.Background(), source))
+		require.NoError(t, getGeneral(source))
 
 		content, err := os.ReadFile(filepath.Join(directory, "general.yaml"))
 		require.NoError(t, err)
-		assert.Equal(t, "older\n", string(content))
+		assert.Equal(t, "# older\n", string(content))
 	})
 
 	t.Run("leaves an existing general.yaml alone", func(t *testing.T) {
@@ -121,27 +128,27 @@ func TestFetchMissingGeneralConfig(t *testing.T) {
 		require.NoError(t, os.MkdirAll(directory, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(directory, "general.yaml"), []byte("mine\n"), 0o600))
 
-		require.NoError(t, FetchMissingGeneralConfig(context.Background(), KubeAidConfigSource{}))
+		require.NoError(t, getGeneral(KubeAidConfigSource{}))
 	})
 
 	t.Run("without a terminal or the repo flag, says which flag to pass", func(t *testing.T) {
 		useFetchSeams(t, mapRepo{}, false, nil)
 
-		err := FetchMissingGeneralConfig(context.Background(), KubeAidConfigSource{})
+		err := getGeneral(KubeAidConfigSource{})
 		require.ErrorContains(t, err, "--kubeaid-config-url")
 	})
 
 	t.Run("without a terminal, a folder that isn't there names the ones that are", func(t *testing.T) {
 		useFetchSeams(t, mapRepo{"k8s/other/clusteraid.general.yaml": "x\n"}, false, nil)
 
-		err := FetchMissingGeneralConfig(context.Background(), source)
+		err := getGeneral(source)
 		require.ErrorContains(t, err, "no k8s/demo/clusteraid.general.yaml")
 		require.ErrorContains(t, err, "Folders that have one: other")
 	})
 
 	t.Run("on a terminal, asks again for the folder when it isn't there", func(t *testing.T) {
 		asked := []string{}
-		directory := useFetchSeams(t, mapRepo{"k8s/other/clusteraid.general.yaml": "other\n"}, true,
+		directory := useFetchSeams(t, mapRepo{"k8s/other/clusteraid.general.yaml": "# other\n"}, true,
 			func(s KubeAidConfigSource, problem string) (KubeAidConfigSource, error) {
 				asked = append(asked, problem)
 				if problem != "" {
@@ -151,22 +158,14 @@ func TestFetchMissingGeneralConfig(t *testing.T) {
 			})
 		writeSecrets(t, directory)
 
-		require.NoError(t, FetchMissingGeneralConfig(context.Background(), source))
+		require.NoError(t, getGeneral(source))
 
 		require.Len(t, asked, 2)
 		assert.Empty(t, asked[0])
 		assert.Contains(t, asked[1], "Folders that have one: other")
 		content, err := os.ReadFile(filepath.Join(directory, "general.yaml"))
 		require.NoError(t, err)
-		assert.Equal(t, "other\n", string(content))
-	})
-
-	t.Run("stops when secrets.yaml is missing, after fetching general.yaml", func(t *testing.T) {
-		directory := useFetchSeams(t, mapRepo{"k8s/demo/clusteraid.general.yaml": "x\n"}, false, nil)
-
-		err := FetchMissingGeneralConfig(context.Background(), source)
-		require.ErrorContains(t, err, "secrets.yaml is missing")
-		assert.FileExists(t, filepath.Join(directory, "general.yaml"))
+		assert.Equal(t, "# other\n", string(content))
 	})
 }
 
@@ -239,7 +238,7 @@ func TestFetchAsksForATouch(t *testing.T) {
 	)
 	fetch := func(url string) string {
 		return sshagenttest.CaptureStderr(t, func() {
-			require.Error(t, FetchMissingGeneralConfig(context.Background(), KubeAidConfigSource{RepoURL: url}))
+			require.Error(t, getGeneral(KubeAidConfigSource{RepoURL: url}))
 		})
 	}
 
@@ -250,12 +249,11 @@ func TestFetchAsksForATouch(t *testing.T) {
 	assert.NotContains(t, overHTTPS, "YubiKey")
 }
 
-// Mutates globals and HOME — sequential only.
+// Mutates globals — sequential only.
 func TestSourceDescription(t *testing.T) {
 	directory := useFetchSeams(t, nil, true, nil)
-	t.Setenv("HOME", filepath.Dir(directory))
 
-	const hint = "\nYou also need your copy of secrets.yaml in ~/configs."
+	const hint = "\nYou also need your copy of secrets.yaml, or its values. Recover asks for them next."
 	assert.Equal(t, "Recover fetches the copy bootstrap committed to kubeaid-config."+hint, sourceDescription(""))
 	assert.Equal(t, "no such folder"+hint, sourceDescription("no such folder"), "also when it asks again")
 
