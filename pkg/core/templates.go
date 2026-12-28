@@ -163,8 +163,8 @@ type TemplateValues struct {
 	ObmondoMonitoring bool
 
 	// KubeAidAppProjectTakesRoles reports whether the pinned KubeAid's argo-cd
-	// chart takes kubeaidAppProject.roles. Without it, values-argocd turns the
-	// chart's AppProject off and ships a copy that has the role.
+	// chart takes kubeaidAppProject.roles. Without it, the role is only on the
+	// live cluster.
 	KubeAidAppProjectTakesRoles bool
 
 	// ArgoCDProjectRoleToken is the kubeaid-agent project JWT, sealed into
@@ -1016,12 +1016,11 @@ func kubeAidAppProjectTakesRoles(ctx context.Context, kubeAidDir string) bool {
 	templatePath := path.Join(kubeAidDir, "argocd-helm-charts/argo-cd/templates/appproject-kubeaid.yaml")
 	content, err := os.ReadFile(templatePath)
 	switch {
-	// The bare-metal provider renders its KubeOne config before KubeAid is cloned. The copy
-	// works with every KubeAid version.
+	// The bare-metal provider renders its KubeOne config before KubeAid is cloned.
 	case errors.Is(err, fs.ErrNotExist):
 		return false
 	case err != nil:
-		slog.WarnContext(ctx, "Couldn't read KubeAid's kubeaid AppProject template; shipping a copy with the kubeaid-agent role",
+		slog.WarnContext(ctx, "Couldn't read KubeAid's kubeaid AppProject template; leaving the kubeaid-agent role out of kubeaid-config",
 			slog.String("path", templatePath), logger.Error(err))
 		return false
 	}

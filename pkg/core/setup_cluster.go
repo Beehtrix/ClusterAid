@@ -795,6 +795,10 @@ var (
 	sealIfPlaintextChangedFn    = kubernetes.SealIfPlaintextChanged
 )
 
+// oldestProjectRoleKubeAidVersion is the first KubeAid whose argo-cd chart takes
+// kubeaidAppProject.roles.
+const oldestProjectRoleKubeAidVersion = "42.1.0"
+
 // sealProjectRoleToken seals the kubeaid-agent project-role JWT into kubeaid-config before the
 // secrets app syncs, so git owns the Secret the agent reads, and Sealed Secrets doesn't put an
 // older token back. It runs on `cluster recover` too: there the new ArgoCD issued a new token.
@@ -805,6 +809,10 @@ func sealProjectRoleToken(ctx context.Context, args SetupClusterArgs, token stri
 	}
 	templateValues := projectRoleTemplateValuesFn(ctx)
 	templateValues.ArgoCDProjectRoleToken = token
+	if !templateValues.KubeAidAppProjectTakesRoles {
+		slog.WarnContext(ctx, "This KubeAid can't keep the kubeaid-agent ArgoCD role in git, so a sync of the argocd app can remove it. Upgrade KubeAid",
+			slog.String("oldest-version", oldestProjectRoleKubeAidVersion))
+	}
 	err := commitToKubeAidConfigFn(ctx, args.SkipPRWorkflow, "sealed the kubeaid-agent ArgoCD token",
 		sealProjectRoleTokenFile(templateValues, args.IsPartOfDisasterRecovery))
 	assert.AssertErrNil(ctx, err, "Failed sealing the kubeaid-agent ArgoCD token into kubeaid-config")
@@ -813,11 +821,12 @@ func sealProjectRoleToken(ctx context.Context, args SetupClusterArgs, token stri
 
 // sealProjectRoleTokenFile seals sealed-secrets/obmondo/argocd-project-role-kubeaid-agent.yaml.
 // A token that didn't change leaves the file as it is. A bootstrap has just rendered the files
-// that hold the role; a recovery doesn't render, so there the role is added to them.
+// that hold the role; a recovery doesn't render, so there the role is added to them. An older
+// KubeAid's chart doesn't take the role.
 func sealProjectRoleTokenFile(templateValues *TemplateValues, recovering bool) clusterFolderChange {
 	return func(ctx context.Context, clusterDir, _ string, _ *goGit.Worktree) error {
-		if recovering {
-			if err := addProjectRole(ctx, clusterDir, templateValues); err != nil {
+		if recovering && templateValues.KubeAidAppProjectTakesRoles {
+			if err := addProjectRole(ctx, clusterDir); err != nil {
 				return fmt.Errorf("adding the kubeaid-agent role: %w", err)
 			}
 		}
