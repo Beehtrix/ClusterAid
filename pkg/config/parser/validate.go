@@ -260,9 +260,9 @@ func validateBackupBucketKeys(
 			"secrets.yaml: disasterRecovery.sealedSecretsBackups needs both accessKeyID and secretAccessKey",
 		)
 	}
-	if disasterRecovery == nil || disasterRecovery.SealedSecretsBackupsBucketName == "" {
+	if disasterRecovery == nil || disasterRecovery.SealedSecretsBackups.BucketName == "" {
 		return errors.New(
-			"cloud.disasterRecovery.sealedSecretsBackupsBucketName is required when secrets.yaml has disasterRecovery.sealedSecretsBackups — the key backup writes to that bucket",
+			"cloud.disasterRecovery.sealedSecretsBackups.bucketName is required when secrets.yaml has disasterRecovery.sealedSecretsBackups — the key backup writes to that bucket",
 		)
 	}
 	return nil

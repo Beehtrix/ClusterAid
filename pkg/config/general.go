@@ -416,22 +416,34 @@ type (
 	}
 
 	DisasterRecoveryConfig struct {
-		VeleroBackupsBucketName        string `yaml:"veleroBackupsBucketName"`
-		SealedSecretsBackupsBucketName string `yaml:"sealedSecretsBackupsBucketName"`
+		// VeleroBackups is where Velero keeps its backups, on AWS and Azure.
+		VeleroBackups VeleroBackupsConfig `yaml:"veleroBackups"`
 
-		// SealedSecretsBackupsEndpoint is the URL of the S3 store holding the sealed-secrets
-		// bucket, such as https://s3.example.com. Empty means AWS. Its keys are in secrets.yaml,
-		// under disasterRecovery.sealedSecretsBackups.
-		SealedSecretsBackupsEndpoint string `yaml:"sealedSecretsBackupsEndpoint" validate:"omitempty,url"`
-
-		// SealedSecretsBackupsRegion is the sealed-secrets bucket's region. Empty means
-		// us-east-1, which most S3 stores other than AWS accept.
-		SealedSecretsBackupsRegion string `yaml:"sealedSecretsBackupsRegion"`
+		// SealedSecretsBackups is where the sealed-secrets keys are backed up. The bucket's access
+		// keys are in secrets.yaml, under disasterRecovery.sealedSecretsBackups.
+		SealedSecretsBackups SealedSecretsBackupsConfig `yaml:"sealedSecretsBackups"`
 
 		// DatabaseBackups is where the Postgres databases ClusterAid sets up, Keycloak's and
 		// NetBird's, keep their backups. Its keys are in secrets.yaml, under
 		// disasterRecovery.databaseBackups.
 		DatabaseBackups *DatabaseBackupsConfig `yaml:"databaseBackups"`
+	}
+
+	// VeleroBackupsConfig is Velero's bucket. An empty name means there is none.
+	VeleroBackupsConfig struct {
+		BucketName string `yaml:"bucketName"`
+	}
+
+	// SealedSecretsBackupsConfig is the sealed-secrets bucket. An empty name means there is none.
+	SealedSecretsBackupsConfig struct {
+		BucketName string `yaml:"bucketName"`
+
+		// Endpoint is the URL of the S3 store, such as https://s3.example.com. Empty means AWS.
+		Endpoint string `yaml:"endpoint" validate:"omitempty,url"`
+
+		// Region is the bucket's region. Empty means us-east-1, which most S3 stores other than
+		// AWS accept.
+		Region string `yaml:"region"`
 	}
 
 	// DatabaseBackupsConfig is the bucket each database backs up to, in its own folder

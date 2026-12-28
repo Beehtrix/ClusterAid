@@ -549,15 +549,18 @@ cloud:
     # goes in its certificate and in a kubeconfig for the other machines.
     lanAddress:
   disasterRecovery:
-    veleroBackupsBucketName:
-    sealedSecretsBackupsBucketName:
-    # SealedSecretsBackupsEndpoint is the URL of the S3 store holding the sealed-secrets
-    # bucket, such as https://s3.example.com. Empty means AWS. Its keys are in secrets.yaml,
-    # under disasterRecovery.sealedSecretsBackups.
-    sealedSecretsBackupsEndpoint:
-    # SealedSecretsBackupsRegion is the sealed-secrets bucket's region. Empty means
-    # us-east-1, which most S3 stores other than AWS accept.
-    sealedSecretsBackupsRegion:
+    # VeleroBackups is where Velero keeps its backups, on AWS and Azure.
+    veleroBackups:
+      bucketName:
+    # SealedSecretsBackups is where the sealed-secrets keys are backed up. The bucket's access
+    # keys are in secrets.yaml, under disasterRecovery.sealedSecretsBackups.
+    sealedSecretsBackups:
+      bucketName:
+      # Endpoint is the URL of the S3 store, such as https://s3.example.com. Empty means AWS.
+      endpoint:
+      # Region is the bucket's region. Empty means us-east-1, which most S3 stores other than
+      # AWS accept.
+      region:
     # DatabaseBackups is where the Postgres databases ClusterAid sets up, Keycloak's and
     # NetBird's, keep their backups. Its keys are in secrets.yaml, under
     # disasterRecovery.databaseBackups.

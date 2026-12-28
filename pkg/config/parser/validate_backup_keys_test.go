@@ -45,17 +45,17 @@ func TestValidateBackupBucketKeys(t *testing.T) {
 		},
 		{
 			name:             "sealed-secrets keys with their bucket",
-			disasterRecovery: &config.DisasterRecoveryConfig{SealedSecretsBackupsBucketName: "demo-sealed-secrets"},
+			disasterRecovery: &config.DisasterRecoveryConfig{SealedSecretsBackups: config.SealedSecretsBackupsConfig{BucketName: "demo-sealed-secrets"}},
 			credentials:      &config.DisasterRecoveryCredentials{SealedSecretsBackups: keys},
 		},
 		{
 			name:        "sealed-secrets keys without a bucket",
 			credentials: &config.DisasterRecoveryCredentials{SealedSecretsBackups: keys},
-			wantErrSub:  "sealedSecretsBackupsBucketName is required",
+			wantErrSub:  "sealedSecretsBackups.bucketName is required",
 		},
 		{
 			name:             "sealed-secrets keys missing the secret",
-			disasterRecovery: &config.DisasterRecoveryConfig{SealedSecretsBackupsBucketName: "demo-sealed-secrets"},
+			disasterRecovery: &config.DisasterRecoveryConfig{SealedSecretsBackups: config.SealedSecretsBackupsConfig{BucketName: "demo-sealed-secrets"}},
 			credentials: &config.DisasterRecoveryCredentials{
 				SealedSecretsBackups: &config.S3Credentials{AccessKeyID: "test-id"},
 			},

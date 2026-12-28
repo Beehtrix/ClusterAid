@@ -312,7 +312,7 @@ func liveBuckets(live *config.GeneralConfig) []string {
 	if disasterRecovery == nil {
 		return nil
 	}
-	buckets := []string{disasterRecovery.VeleroBackupsBucketName, disasterRecovery.SealedSecretsBackupsBucketName}
+	buckets := []string{disasterRecovery.VeleroBackups.BucketName, disasterRecovery.SealedSecretsBackups.BucketName}
 	if disasterRecovery.DatabaseBackups != nil {
 		buckets = append(buckets, disasterRecovery.DatabaseBackups.BucketName)
 	}

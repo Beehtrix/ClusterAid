@@ -119,7 +119,7 @@ func TestGetSealedSecretsBackuperIAMPolicy(t *testing.T) {
 			config.ParsedGeneralConfig = &config.GeneralConfig{
 				Cloud: config.CloudConfig{
 					DisasterRecovery: &config.DisasterRecoveryConfig{
-						SealedSecretsBackupsBucketName: tc.bucketName,
+						SealedSecretsBackups: config.SealedSecretsBackupsConfig{BucketName: tc.bucketName},
 					},
 				},
 			}
@@ -227,7 +227,7 @@ func TestGetVeleroIAMPolicy(t *testing.T) {
 			config.ParsedGeneralConfig = &config.GeneralConfig{
 				Cloud: config.CloudConfig{
 					DisasterRecovery: &config.DisasterRecoveryConfig{
-						VeleroBackupsBucketName: tc.bucketName,
+						VeleroBackups: config.VeleroBackupsConfig{BucketName: tc.bucketName},
 					},
 				},
 			}

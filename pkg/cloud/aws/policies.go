@@ -29,7 +29,7 @@ func getIAMTrustPolicy(accountID string) services.PolicyDocument {
 }
 
 func getSealedSecretsBackuperIAMPolicy() services.PolicyDocument {
-	sealedSecretBackupsBucketName := config.ParsedGeneralConfig.Cloud.DisasterRecovery.SealedSecretsBackupsBucketName
+	sealedSecretBackupsBucketName := config.ParsedGeneralConfig.Cloud.DisasterRecovery.SealedSecretsBackups.BucketName
 
 	return services.PolicyDocument{
 		Version: "2012-10-17",
@@ -48,7 +48,7 @@ func getSealedSecretsBackuperIAMPolicy() services.PolicyDocument {
 }
 
 func getVeleroIAMPolicy() services.PolicyDocument {
-	veleroBackupsS3BucketName := config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackupsBucketName
+	veleroBackupsS3BucketName := config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackups.BucketName
 
 	return services.PolicyDocument{
 		Version: "2012-10-17",

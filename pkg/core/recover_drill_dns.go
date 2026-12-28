@@ -125,7 +125,7 @@ func readDrillApps(ctx context.Context, plan drillPlan) (*drillApps, error) {
 		if apps, err = renderLiveApps(ctx, clusterAppRepos()); err != nil {
 			return
 		}
-		if recovery := live.Cloud.DisasterRecovery; recovery != nil && recovery.SealedSecretsBackupsBucketName != "" {
+		if recovery := live.Cloud.DisasterRecovery; recovery != nil && recovery.SealedSecretsBackups.BucketName != "" {
 			backups, err = readSealedSecretsKeyBackupsFn(ctx)
 		}
 	})

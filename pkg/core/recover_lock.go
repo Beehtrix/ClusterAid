@@ -383,11 +383,11 @@ func openBackupsBucket(ctx context.Context) (objectstore.Bucket, string, error) 
 		name := config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups.BucketName
 		return awsServices.NewBucket(databaseBucketClient(backedUpDatabase{}), name), name, nil
 	}
-	if !veleroEnabled() || config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackupsBucketName == "" {
+	if !veleroEnabled() || config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackups.BucketName == "" {
 		return nil, "", nil
 	}
 
-	name := config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackupsBucketName
+	name := config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackups.BucketName
 	if globals.CloudProviderName == constants.CloudProviderAzure {
 		credentials, err := azure.GetClientSecretCredentials()
 		if err != nil {

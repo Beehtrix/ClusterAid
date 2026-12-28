@@ -45,8 +45,8 @@ func TestSetupDisasterRecovery(t *testing.T) {
 		{
 			name: "succeeds when all calls succeed",
 			drConfig: &config.DisasterRecoveryConfig{
-				VeleroBackupsBucketName:        "velero-bucket",
-				SealedSecretsBackupsBucketName: "ss-bucket",
+				VeleroBackups:        config.VeleroBackupsConfig{BucketName: "velero-bucket"},
+				SealedSecretsBackups: config.SealedSecretsBackupsConfig{BucketName: "ss-bucket"},
 			},
 			s3Client:  &fake.S3API{CreateBucketErr: &s3Types.BucketAlreadyOwnedByYou{}},
 			iamClient: &fake.IAMAPI{},
@@ -60,8 +60,8 @@ func TestSetupDisasterRecovery(t *testing.T) {
 		{
 			name: "returns error when CreateS3Bucket fails",
 			drConfig: &config.DisasterRecoveryConfig{
-				VeleroBackupsBucketName:        "velero-bucket",
-				SealedSecretsBackupsBucketName: "ss-bucket",
+				VeleroBackups:        config.VeleroBackupsConfig{BucketName: "velero-bucket"},
+				SealedSecretsBackups: config.SealedSecretsBackupsConfig{BucketName: "ss-bucket"},
 			},
 			s3Client:  &fake.S3API{CreateBucketErr: fmt.Errorf("access denied")},
 			iamClient: &fake.IAMAPI{},
@@ -77,8 +77,8 @@ func TestSetupDisasterRecovery(t *testing.T) {
 		{
 			name: "returns error when GetAccountID fails",
 			drConfig: &config.DisasterRecoveryConfig{
-				VeleroBackupsBucketName:        "velero-bucket",
-				SealedSecretsBackupsBucketName: "ss-bucket",
+				VeleroBackups:        config.VeleroBackupsConfig{BucketName: "velero-bucket"},
+				SealedSecretsBackups: config.SealedSecretsBackupsConfig{BucketName: "ss-bucket"},
 			},
 			s3Client:  &fake.S3API{CreateBucketErr: &s3Types.BucketAlreadyOwnedByYou{}},
 			iamClient: &fake.IAMAPI{},
@@ -94,8 +94,8 @@ func TestSetupDisasterRecovery(t *testing.T) {
 		{
 			name: "returns error when CreateIAMRoleForPolicy fails",
 			drConfig: &config.DisasterRecoveryConfig{
-				VeleroBackupsBucketName:        "velero-bucket",
-				SealedSecretsBackupsBucketName: "ss-bucket",
+				VeleroBackups:        config.VeleroBackupsConfig{BucketName: "velero-bucket"},
+				SealedSecretsBackups: config.SealedSecretsBackupsConfig{BucketName: "ss-bucket"},
 			},
 			s3Client:  &fake.S3API{CreateBucketErr: &s3Types.BucketAlreadyOwnedByYou{}},
 			iamClient: &fake.IAMAPI{CreatePolicyErr: fmt.Errorf("policy limit exceeded")},
@@ -111,8 +111,8 @@ func TestSetupDisasterRecovery(t *testing.T) {
 		{
 			name: "returns error when SyncArgoCDApp fails",
 			drConfig: &config.DisasterRecoveryConfig{
-				VeleroBackupsBucketName:        "velero-bucket",
-				SealedSecretsBackupsBucketName: "ss-bucket",
+				VeleroBackups:        config.VeleroBackupsConfig{BucketName: "velero-bucket"},
+				SealedSecretsBackups: config.SealedSecretsBackupsConfig{BucketName: "ss-bucket"},
 			},
 			s3Client:  &fake.S3API{CreateBucketErr: &s3Types.BucketAlreadyOwnedByYou{}},
 			iamClient: &fake.IAMAPI{},

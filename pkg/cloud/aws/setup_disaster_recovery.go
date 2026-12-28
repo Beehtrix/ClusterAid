@@ -30,11 +30,11 @@ func (a *AWS) SetupDisasterRecovery(ctx context.Context) error {
 
 	slog.InfoContext(ctx, "Setting up Disaster Recovery")
 
-	if err := services.CreateS3Bucket(ctx, a.s3Client, disasterRecoveryConfig.SealedSecretsBackupsBucketName); err != nil {
+	if err := services.CreateS3Bucket(ctx, a.s3Client, disasterRecoveryConfig.SealedSecretsBackups.BucketName); err != nil {
 		return fmt.Errorf("creating sealed-secrets backup S3 bucket: %w", err)
 	}
 
-	if err := services.CreateS3Bucket(ctx, a.s3Client, disasterRecoveryConfig.VeleroBackupsBucketName); err != nil {
+	if err := services.CreateS3Bucket(ctx, a.s3Client, disasterRecoveryConfig.VeleroBackups.BucketName); err != nil {
 		return fmt.Errorf("creating Velero backup S3 bucket: %w", err)
 	}
 

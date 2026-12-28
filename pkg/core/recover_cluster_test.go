@@ -74,7 +74,7 @@ func setUpRecoverTest(t *testing.T, provider string) (*[]string, *[]BootstrapClu
 func withDisasterRecovery(kubeAidVersion string) {
 	config.ParsedGeneralConfig.Forks.KubeaidFork.Version = kubeAidVersion
 	config.ParsedGeneralConfig.Cloud.DisasterRecovery = &config.DisasterRecoveryConfig{
-		SealedSecretsBackupsBucketName: "acme-sealed-secrets",
+		SealedSecretsBackups: config.SealedSecretsBackupsConfig{BucketName: "acme-sealed-secrets"},
 	}
 }
 

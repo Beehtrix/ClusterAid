@@ -138,8 +138,8 @@ func applyDatabaseBucketAnswers(disasterRecovery *render.DisasterRecovery, answe
 
 func sealedSecretsBucketAnswers(disasterRecovery *render.DisasterRecovery) bucketAnswers {
 	answers := bucketAnswers{
-		endpoint: disasterRecovery.SealedSecretsBackupsEndpoint,
-		bucket:   disasterRecovery.SealedSecretsBackupsBucketName,
+		endpoint: disasterRecovery.SealedSecretsBackups.Endpoint,
+		bucket:   disasterRecovery.SealedSecretsBackups.BucketName,
 	}
 	if keys := disasterRecovery.SealedSecretsBackupKeys; keys != nil {
 		answers.accessKeyID, answers.secretAccessKey = keys.AccessKeyID, keys.SecretAccessKey
@@ -148,8 +148,8 @@ func sealedSecretsBucketAnswers(disasterRecovery *render.DisasterRecovery) bucke
 }
 
 func applySealedSecretsBucketAnswers(disasterRecovery *render.DisasterRecovery, answers bucketAnswers) {
-	disasterRecovery.SealedSecretsBackupsEndpoint = answers.endpoint
-	disasterRecovery.SealedSecretsBackupsBucketName = answers.bucket
+	disasterRecovery.SealedSecretsBackups.Endpoint = answers.endpoint
+	disasterRecovery.SealedSecretsBackups.BucketName = answers.bucket
 	disasterRecovery.SealedSecretsBackupKeys = &render.S3Keys{
 		AccessKeyID:     answers.accessKeyID,
 		SecretAccessKey: answers.secretAccessKey,
@@ -159,10 +159,10 @@ func applySealedSecretsBucketAnswers(disasterRecovery *render.DisasterRecovery, 
 // withoutAskedBackups drops what the step asks about, and keeps the rest of the block, such as
 // a Velero bucket set by hand. It returns nil when nothing is left.
 func withoutAskedBackups(disasterRecovery *render.DisasterRecovery) *render.DisasterRecovery {
-	if disasterRecovery == nil || disasterRecovery.VeleroBackupsBucketName == "" {
+	if disasterRecovery == nil || disasterRecovery.VeleroBackups.BucketName == "" {
 		return nil
 	}
-	return &render.DisasterRecovery{VeleroBackupsBucketName: disasterRecovery.VeleroBackupsBucketName}
+	return &render.DisasterRecovery{VeleroBackups: disasterRecovery.VeleroBackups}
 }
 
 // ObjectStoreEndpoint accepts an empty endpoint (AWS) or an http or https URL with a host.
@@ -180,7 +180,7 @@ func ObjectStoreEndpoint(endpoint string) error {
 
 func backupsRows(cfg *PromptedConfig) []string {
 	disasterRecovery := cfg.DisasterRecovery
-	if disasterRecovery == nil || (disasterRecovery.DatabaseBackups == nil && disasterRecovery.SealedSecretsBackupsBucketName == "") {
+	if disasterRecovery == nil || (disasterRecovery.DatabaseBackups == nil && disasterRecovery.SealedSecretsBackups.BucketName == "") {
 		return []string{summaryRow("Backups", "not now")}
 	}
 
@@ -188,9 +188,9 @@ func backupsRows(cfg *PromptedConfig) []string {
 	if backups := disasterRecovery.DatabaseBackups; backups != nil {
 		rows = append(rows, summaryRow("Databases", bucketLabel(backups.Endpoint, backups.BucketName)))
 	}
-	if disasterRecovery.SealedSecretsBackupsBucketName != "" {
+	if disasterRecovery.SealedSecretsBackups.BucketName != "" {
 		rows = append(rows, summaryRow("Keys", bucketLabel(
-			disasterRecovery.SealedSecretsBackupsEndpoint, disasterRecovery.SealedSecretsBackupsBucketName)))
+			disasterRecovery.SealedSecretsBackups.Endpoint, disasterRecovery.SealedSecretsBackups.BucketName)))
 	}
 	return rows
 }
@@ -209,10 +209,8 @@ func disasterRecoveryFromConfig(disasterRecovery *config.DisasterRecoveryConfig)
 		return nil
 	}
 	copied := &render.DisasterRecovery{
-		VeleroBackupsBucketName:        disasterRecovery.VeleroBackupsBucketName,
-		SealedSecretsBackupsBucketName: disasterRecovery.SealedSecretsBackupsBucketName,
-		SealedSecretsBackupsEndpoint:   disasterRecovery.SealedSecretsBackupsEndpoint,
-		SealedSecretsBackupsRegion:     disasterRecovery.SealedSecretsBackupsRegion,
+		VeleroBackups:        render.VeleroBackups(disasterRecovery.VeleroBackups),
+		SealedSecretsBackups: render.SealedSecretsBackups(disasterRecovery.SealedSecretsBackups),
 	}
 	if backups := disasterRecovery.DatabaseBackups; backups != nil {
 		copied.DatabaseBackups = &render.DatabaseBackups{

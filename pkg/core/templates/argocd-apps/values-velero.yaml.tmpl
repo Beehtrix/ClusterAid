@@ -9,7 +9,7 @@ velero:
     backupStorageLocation:
       - name: default
         provider: aws
-        bucket: {{ .DisasterRecoveryConfig.VeleroBackupsBucketName }}
+        bucket: {{ .DisasterRecoveryConfig.VeleroBackups.BucketName }}
         config:
           region: {{ .AWSConfig.Region }}
     volumeSnapshotLocation:
@@ -30,7 +30,7 @@ velero:
     backupStorageLocation:
       - name: default
         provider: azure
-        bucket: {{ .DisasterRecoveryConfig.VeleroBackupsBucketName }}
+        bucket: {{ .DisasterRecoveryConfig.VeleroBackups.BucketName }}
         config:
           useAAD: true
           resourceGroup: {{ .ClusterConfig.Name }}

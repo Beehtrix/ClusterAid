@@ -97,7 +97,7 @@ func useRecoveryConfig(t *testing.T, kubeAidVersion string) {
 	t.Helper()
 	useDisasterRecoveryConfig(t, constants.CloudProviderHetzner, vpnClusterWithManagedKeycloak(),
 		&config.DisasterRecoveryConfig{
-			SealedSecretsBackupsBucketName: "demo-sealed-secrets",
+			SealedSecretsBackups: config.SealedSecretsBackupsConfig{BucketName: "demo-sealed-secrets"},
 			DatabaseBackups: &config.DatabaseBackupsConfig{
 				BucketName: testBackupsBucket,
 				Revisions:  map[string]int{constants.PostgresInstanceKeycloak: 2},

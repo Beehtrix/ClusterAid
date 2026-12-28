@@ -74,11 +74,13 @@
 - [OpenIDProviderSSHKeyPairConfig](#openidprovidersshkeypairconfig)
 - [S3Credentials](#s3credentials)
 - [SSHKeyPairConfig](#sshkeypairconfig)
+- [SealedSecretsBackupsConfig](#sealedsecretsbackupsconfig)
 - [SecretsConfig](#secretsconfig)
 - [SecurityConfig](#securityconfig)
 - [UserConfig](#userconfig)
 - [VG0Config](#vg0config)
 - [VSwitchConfig](#vswitchconfig)
+- [VeleroBackupsConfig](#velerobackupsconfig)
 - [WorkloadIdentity](#workloadidentity)
 - [ZFSConfig](#zfsconfig)
 
@@ -472,10 +474,8 @@ nightly dumps in logical_backups/.</p>
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| veleroBackupsBucketName | `string` |  |  |
-| sealedSecretsBackupsBucketName | `string` |  |  |
-| sealedSecretsBackupsEndpoint | `string` |  | SealedSecretsBackupsEndpoint is the URL of the S3 store holding the sealed-secrets<br>bucket, such as https://s3.example.com. Empty means AWS. Its keys are in secrets.yaml,<br>under disasterRecovery.sealedSecretsBackups.<br> |
-| sealedSecretsBackupsRegion | `string` |  | SealedSecretsBackupsRegion is the sealed-secrets bucket's region. Empty means<br>us-east-1, which most S3 stores other than AWS accept.<br> |
+| veleroBackups | [`VeleroBackupsConfig`](#velerobackupsconfig) |  | VeleroBackups is where Velero keeps its backups, on AWS and Azure.<br> |
+| sealedSecretsBackups | [`SealedSecretsBackupsConfig`](#sealedsecretsbackupsconfig) |  | SealedSecretsBackups is where the sealed-secrets keys are backed up. The bucket's access<br>keys are in secrets.yaml, under disasterRecovery.sealedSecretsBackups.<br> |
 | databaseBackups | [`DatabaseBackupsConfig`](#databasebackupsconfig) |  | DatabaseBackups is where the Postgres databases ClusterAid sets up, Keycloak's and<br>NetBird's, keep their backups. Its keys are in secrets.yaml, under<br>disasterRecovery.databaseBackups.<br> |
 
 ## DisasterRecoveryCredentials
@@ -922,6 +922,16 @@ KeycloakCredentials.</p>
 | privateKeyFilePath | `string` |  | PrivateKeyFilePath is the on-disk SSH private key<br>clusteraid reads to derive PublicKey + Fingerprint and<br>(for cloud-side SSH connections like the Hetzner NAT<br>gateway setup) to authenticate the SSH session. Required<br>when UseSSHAgent is false, and asked for on a terminal if<br>empty; ignored when UseSSHAgent is true (the agent owns<br>the private key — yubikey case — so there's nothing on<br>disk to point at).<br> |
 | useSSHAgent | `bool` |  | UseSSHAgent flips the SSH key sourcing from "read a file<br>from PrivateKeyFilePath" to "dial $SSH_AUTH_SOCK and ask<br>the agent for its loaded identities". The first identity<br>supplies PublicKey + Fingerprint; the SSH client (kubeone)<br>signs through the agent socket so yubikey-resident<br>private keys never need to be exported.<br> |
 
+## SealedSecretsBackupsConfig
+
+<p>SealedSecretsBackupsConfig is the sealed-secrets bucket. An empty name means there is none.</p>
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| bucketName | `string` |  |  |
+| endpoint | `string` |  | Endpoint is the URL of the S3 store, such as https://s3.example.com. Empty means AWS.<br> |
+| region | `string` |  | Region is the bucket's region. Empty means us-east-1, which most S3 stores other than<br>AWS accept.<br> |
+
 ## SecretsConfig
 
 <p></p>
@@ -974,6 +984,14 @@ until its config opts in.</p>
 | vlanID | `int` |  | VLANID is the Hetzner vSwitch VLAN ID. Hetzner's webservice only<br>accepts 4000-4091 (inclusive) — matches<br>pkg/config/validate.{Min,Max}HetznerVLANID, enforced again here<br>(not just at prompt time) so a config from outside the prompt<br>(hand-written, or rendered by the Obmondo API) still fails fast<br>instead of erroring against Hetzner's API mid-bootstrap.<br> |
 | name | `string` |  |  |
 | subnetCIDRBlock | `string` |  | SubnetCIDRBlock is the vSwitch subnet attached to the Hetzner Network.<br>The IP written here doubles as the subnet's gateway (net.ParseCIDR's<br>first return), so "10.0.1.0/24" yields gateway 10.0.1.0 — write the IP<br>you want as the gateway, not just any address in the range.<br> |
+
+## VeleroBackupsConfig
+
+<p>VeleroBackupsConfig is Velero's bucket. An empty name means there is none.</p>
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| bucketName | `string` |  |  |
 
 ## WorkloadIdentity
 

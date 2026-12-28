@@ -254,7 +254,7 @@ func keyBackupsToRestore(ctx context.Context) (backups []kubernetes.SealedSecret
 	if len(backups) == 0 {
 		return nil, fmt.Sprintf("The sealed-secrets bucket %s holds no key backups (*.gz at its top level), "+
 			"so the cluster's SealedSecrets couldn't be decrypted. Nothing was changed.",
-			config.ParsedGeneralConfig.Cloud.DisasterRecovery.SealedSecretsBackupsBucketName)
+			config.ParsedGeneralConfig.Cloud.DisasterRecovery.SealedSecretsBackups.BucketName)
 	}
 	return backups, ""
 }
@@ -419,7 +419,7 @@ func disasterRecoveryConfigRefusal() string {
 // top-level *.gz objects of the sealed-secrets bucket, into memory. Each holds Secrets, one per
 // sealed-secrets key. They're never written to a file.
 func readSealedSecretsKeyBackups(ctx context.Context) ([]kubernetes.SealedSecretsKeyBackup, error) {
-	bucket := config.ParsedGeneralConfig.Cloud.DisasterRecovery.SealedSecretsBackupsBucketName
+	bucket := config.ParsedGeneralConfig.Cloud.DisasterRecovery.SealedSecretsBackups.BucketName
 
 	objects, err := readTopLevelGzipped(ctx, bucket)
 	if err != nil {
@@ -462,8 +462,8 @@ func sealedSecretsBucketClient(ctx context.Context) (awsServices.S3API, error) {
 
 	if keys := sealedSecretsBucketKeys(); keys != nil {
 		return awsServices.NewS3Client(awsServices.S3Location{
-			Endpoint:        disasterRecovery.SealedSecretsBackupsEndpoint,
-			Region:          disasterRecovery.SealedSecretsBackupsRegion,
+			Endpoint:        disasterRecovery.SealedSecretsBackups.Endpoint,
+			Region:          disasterRecovery.SealedSecretsBackups.Region,
 			AccessKeyID:     keys.AccessKeyID,
 			SecretAccessKey: keys.SecretAccessKey,
 		}), nil

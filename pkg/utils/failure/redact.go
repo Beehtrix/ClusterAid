@@ -269,9 +269,11 @@ func knownSecrets() []string {
 	return secrets
 }
 
-// isSecretField says whether a general.yaml field holds a secret. A path to one doesn't.
+// isSecretField says whether a general.yaml field holds a secret. A path to one doesn't, nor does
+// the bucket one is backed up to.
 func isSecretField(name string) bool {
-	if strings.HasSuffix(name, "Path") || strings.HasSuffix(name, "File") || strings.HasSuffix(name, "Name") {
+	if strings.HasSuffix(name, "Path") || strings.HasSuffix(name, "File") || strings.HasSuffix(name, "Name") ||
+		strings.HasSuffix(name, "Backups") {
 		return false
 	}
 	return secretNamePattern.MatchString(name)

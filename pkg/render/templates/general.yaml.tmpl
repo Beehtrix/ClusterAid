@@ -430,17 +430,23 @@ cloud:
 {{- end }}
 {{- with .DisasterRecovery }}
   disasterRecovery:
-{{- if .VeleroBackupsBucketName }}
-    veleroBackupsBucketName: {{ printf "%q" .VeleroBackupsBucketName }}
+{{- with .VeleroBackups.BucketName }}
+    veleroBackups:
+      bucketName: {{ printf "%q" . }}
 {{- end }}
-{{- if .SealedSecretsBackupsBucketName }}
-    sealedSecretsBackupsBucketName: {{ printf "%q" .SealedSecretsBackupsBucketName }}
+{{- with .SealedSecretsBackups }}
+{{- if or .BucketName .Endpoint .Region }}
+    sealedSecretsBackups:
+{{- if .BucketName }}
+      bucketName: {{ printf "%q" .BucketName }}
 {{- end }}
-{{- if .SealedSecretsBackupsEndpoint }}
-    sealedSecretsBackupsEndpoint: {{ printf "%q" .SealedSecretsBackupsEndpoint }}
+{{- if .Endpoint }}
+      endpoint: {{ printf "%q" .Endpoint }}
 {{- end }}
-{{- if .SealedSecretsBackupsRegion }}
-    sealedSecretsBackupsRegion: {{ printf "%q" .SealedSecretsBackupsRegion }}
+{{- if .Region }}
+      region: {{ printf "%q" .Region }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- with .DatabaseBackups }}
     databaseBackups:

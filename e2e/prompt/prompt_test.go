@@ -798,8 +798,9 @@ func TestHetznerHCloud_PromptFlow(t *testing.T) {
 	assert.Contains(t, general, "keyPath: "+keyPath)
 
 	// Backups.
-	assert.Contains(t, general, `sealedSecretsBackupsBucketName: "e2e-sealed-secrets"`)
-	assert.Contains(t, general, `sealedSecretsBackupsEndpoint: "http://192.168.0.10:9000"`)
+	assert.Contains(t, general, "    sealedSecretsBackups:\n"+
+		`      bucketName: "e2e-sealed-secrets"`+"\n"+
+		`      endpoint: "http://192.168.0.10:9000"`+"\n")
 	assert.NotContains(t, general, "databaseBackups", "a workload cluster isn't asked for the databases' bucket")
 	assert.Contains(t, secrets, `accessKeyID: "e2e-key-id"`)
 	assert.Contains(t, secrets, `secretAccessKey: "e2e-key-secret"`)
