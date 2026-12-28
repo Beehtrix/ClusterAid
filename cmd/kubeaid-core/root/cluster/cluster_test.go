@@ -5,6 +5,7 @@ package cluster
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -117,4 +118,36 @@ func TestUpgradeChecksTheTargetVersion(t *testing.T) {
 	upgrade.UpgradeCmd.SetContext(context.Background())
 	require.ErrorContains(t, ClusterCmd.PersistentPreRunE(upgrade.UpgradeCmd, nil), "config files not found")
 	assert.True(t, parser.CheckProviderK8sVersion)
+}
+
+// Only recover asks for the secrets bootstrap generated: new ones wouldn't match the data it
+// restores. The other commands make up what's missing, as bootstrap does.
+func TestOnlyRecoverAsksForGeneratedSecrets(t *testing.T) {
+	tests := []struct {
+		name string
+		cmd  *cobra.Command
+		want bool
+	}{
+		{name: "recover", cmd: RecoverCmd, want: true},
+		{name: "other cluster commands", cmd: &cobra.Command{}, want: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			originalAsk, originalConfigsDirectory := parser.AskForGeneratedSecrets, globals.ConfigsDirectory
+			t.Cleanup(func() {
+				parser.AskForGeneratedSecrets, globals.ConfigsDirectory = originalAsk, originalConfigsDirectory
+			})
+			parser.AskForGeneratedSecrets = !tc.want
+
+			// general.yaml without secrets.yaml: recover fetches nothing, and preparing stops before parsing.
+			globals.ConfigsDirectory = t.TempDir()
+			require.NoError(t, os.WriteFile(globals.GeneralConfigFilePath(), nil, 0o600))
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+			tc.cmd.SetContext(context.Background())
+			require.ErrorContains(t, ClusterCmd.PersistentPreRunE(tc.cmd, nil), "config files not found")
+			assert.Equal(t, tc.want, parser.AskForGeneratedSecrets)
+		})
+	}
 }

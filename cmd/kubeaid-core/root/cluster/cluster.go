@@ -29,6 +29,8 @@ var ClusterCmd = &cobra.Command{
 		// upgrade moves the cluster to cluster.k8sVersion, so its provider must be able to install
 		// it. The other commands act on the version the cluster already runs.
 		parser.CheckProviderK8sVersion = cmd == upgrade.UpgradeCmd
+		// recover can't make up the secrets bootstrap generated: new ones wouldn't match the restored data.
+		parser.AskForGeneratedSecrets = cmd == RecoverCmd
 		if cmd == RecoverCmd {
 			return prepareRecoverCommand(cmd.Context())
 		}

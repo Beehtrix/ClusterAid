@@ -36,6 +36,8 @@ import (
 // On any change, the in-memory ParsedSecretsConfig is refreshed
 // from the mutated YAML so callers downstream see the freshly-
 // generated values.
+//
+// With AskForGeneratedSecrets, it asks for each missing value first.
 func FillMissingSecrets(ctx context.Context) error {
 	cluster := config.ParsedGeneralConfig.Cluster
 
@@ -63,6 +65,11 @@ func FillMissingSecrets(ctx context.Context) error {
 	}
 
 	changed := false
+	if AskForGeneratedSecrets {
+		if changed, err = askForMissingSecrets(ctx, docMap, wantNetBird, wantManagedKeycloak); err != nil {
+			return err
+		}
+	}
 
 	if wantNetBird {
 		wrote, err := fillNetBirdSecrets(ctx, docMap)
