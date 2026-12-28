@@ -18,6 +18,7 @@ import (
 
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
+	"github.com/Obmondo/clusteraid/pkg/utils/hostkey"
 )
 
 // deleteMachineAnnotation makes Cluster API pick this Machine first when it scales its
@@ -257,6 +258,11 @@ func isGone(ctx context.Context, target Target, gvk schema.GroupVersionKind, nam
 
 func (b *BYOH) reachable(ctx context.Context, h host) bool {
 	sess, err := b.dial(ctx, h)
+	// The host answers: its line in knownHosts can be gone along with the host.
+	var unknown *hostkey.UnknownError
+	if errors.As(err, &unknown) {
+		return true
+	}
 	if err != nil {
 		return false
 	}
@@ -267,7 +273,7 @@ func (b *BYOH) reachable(ctx context.Context, h host) bool {
 // removedHostSSH is how to reach a host general.yaml no longer lists : at the address its agent
 // last reported, with the top-level SSH settings (its own are gone with it).
 func removedHostSSH(byohConfig *config.BYOHConfig, removed RemovedHost) host {
-	h := host{address: removed.Address, sshPort: byohConfig.SSH.Port}
+	h := host{address: removed.Address, sshPort: byohConfig.SSH.PortFor(nil), knownHosts: byohConfig.SSH.KnownHosts}
 	if byohConfig.SSH.SSHKeyPairConfig != nil {
 		h.privateKey = byohConfig.SSH.PrivateKey
 	}

@@ -55,6 +55,7 @@ func TestHostsUseOverridesAndPools(t *testing.T) {
 		SSH: config.BareMetalSSHConfig{
 			Port:             22,
 			SSHKeyPairConfig: &config.SSHKeyPairConfig{PrivateKey: "global-key"},
+			KnownHosts:       []string{"every host"},
 		},
 		ControlPlane: config.BYOHControlPlane{
 			Hosts: []*config.BYOHHost{{Address: "10.0.0.1"}},
@@ -66,14 +67,15 @@ func TestHostsUseOverridesAndPools(t *testing.T) {
 				SSH: &config.BareMetalSSHConfig{
 					Port:             2222,
 					SSHKeyPairConfig: &config.SSHKeyPairConfig{PrivateKey: "host-key"},
+					KnownHosts:       []string{"its own"},
 				},
 			}},
 		}},
 	}
 
 	assert.Equal(t, []host{
-		{address: "10.0.0.1", pool: constants.BYOHControlPlanePool, sshPort: 22, privateKey: "global-key"},
-		{address: "10.0.0.2", pool: "workers", sshPort: 2222, privateKey: "host-key"},
+		{address: "10.0.0.1", pool: constants.BYOHControlPlanePool, sshPort: 22, privateKey: "global-key", knownHosts: []string{"every host"}},
+		{address: "10.0.0.2", pool: "workers", sshPort: 2222, privateKey: "host-key", knownHosts: []string{"its own", "every host"}},
 	}, hosts(byohConfig))
 }
 

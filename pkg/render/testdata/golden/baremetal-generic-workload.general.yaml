@@ -28,6 +28,8 @@ cloud:
   bare-metal:
     ssh:
       port: 22
+      knownHosts:
+        - "192.0.2.10 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGZvb2Jhcnh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4"
     controlPlane:
       endpoint:
         host: 192.0.2.10

@@ -443,6 +443,10 @@ cloud:
   bare-metal:
     ssh:
       port: 22
+      # The servers' SSH host keys, one known_hosts line each, as ssh-keyscan prints them.
+      # clusteraid refuses a server that isn't listed, or shows another key. config generate
+      # fills this in.
+      knownHosts:
       # PrivateKeyFilePath is the on-disk SSH private key
       # clusteraid reads to derive PublicKey + Fingerprint and
       # (for cloud-side SSH connections like the Hetzner NAT
@@ -475,6 +479,10 @@ cloud:
     # SSH settings for reaching the hosts as root. Each host can override them.
     ssh:
       port: 22
+      # The servers' SSH host keys, one known_hosts line each, as ssh-keyscan prints them.
+      # clusteraid refuses a server that isn't listed, or shows another key. config generate
+      # fills this in.
+      knownHosts:
       # PrivateKeyFilePath is the on-disk SSH private key
       # clusteraid reads to derive PublicKey + Fingerprint and
       # (for cloud-side SSH connections like the Hetzner NAT

@@ -386,6 +386,7 @@ func goldenCases() []goldenCase {
 				BareMetalControlPlaneHosts: []string{"192.0.2.10", "192.0.2.11"},
 				BareMetalWorkerHosts:       []string{"192.0.2.20"},
 				BareMetalNodeGroupName:     "workers",
+				BareMetalKnownHosts:        []string{"192.0.2.10 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGZvb2Jhcnh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4"},
 			},
 		},
 		{
@@ -408,6 +409,7 @@ func goldenCases() []goldenCase {
 				BareMetalControlPlaneHosts: []string{"192.0.2.10", "192.0.2.11", "192.0.2.12"},
 				BareMetalWorkerHosts:       []string{"192.0.2.20"},
 				BareMetalNodeGroupName:     "workers",
+				BareMetalKnownHosts:        []string{"192.0.2.10 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGZvb2Jhcnh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4"},
 				BYOHManagementAPIHost:      "192.0.2.1",
 				BYOHOSVersion:              "24.04",
 			},

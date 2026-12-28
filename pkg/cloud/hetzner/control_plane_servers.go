@@ -7,20 +7,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/hetznercloud/hcloud-go/hcloud"
+	"golang.org/x/crypto/ssh"
 	"k8c.io/kubeone/pkg/executor"
 	kubeonessh "k8c.io/kubeone/pkg/ssh"
 
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
+	"github.com/Obmondo/clusteraid/pkg/utils/hostkey"
 	"github.com/Obmondo/clusteraid/pkg/utils/progress"
 )
 
-const controlPlaneSSHTimeout = 10 * time.Second
+const (
+	controlPlaneSSHTimeout = 10 * time.Second
+	sshPort                = 22
+)
 
 // ControlPlaneServer is a control-plane server of the cluster, whether it runs or not.
 type ControlPlaneServer struct {
@@ -87,18 +94,32 @@ func publicIPv4(server *hcloud.Server) string {
 	return server.PublicNet.IPv4.IP.String()
 }
 
-// openControlPlaneSSH opens one SSH connection. Tests replace it.
-var openControlPlaneSSH = func(ctx context.Context, opts kubeonessh.Opts) (executor.Interface, error) {
-	return kubeonessh.NewConnection(kubeonessh.NewConnector(ctx), opts)
+// Tests replace these.
+var (
+	// openControlPlaneSSH opens one SSH connection.
+	openControlPlaneSSH = func(ctx context.Context, opts kubeonessh.Opts) (executor.Interface, error) {
+		return kubeonessh.NewConnection(kubeonessh.NewConnector(ctx), opts)
+	}
+	scanHostKey     = hostkey.Scan
+	scanHostKeyConn = hostkey.ScanConn
+)
+
+// ServerConnection is an SSH connection to a server.
+type ServerConnection struct {
+	executor.Interface
+
+	// Fingerprint is of the server's SSH host key. Nothing vouches for the key, as Cluster API made the
+	// server: it's for the operator to compare.
+	Fingerprint string
 }
 
 // ConnectToControlPlaneServer opens an SSH connection as root: to the server's public address, or
 // else to its private one through the NAT gateway.
-func (h *Hetzner) ConnectToControlPlaneServer(ctx context.Context, server ControlPlaneServer) (executor.Interface, error) {
+func (h *Hetzner) ConnectToControlPlaneServer(ctx context.Context, server ControlPlaneServer) (*ServerConnection, error) {
 	privateKey := config.ParsedGeneralConfig.Cloud.Hetzner.SSHKeyPair.PrivateKey
 	opts := kubeonessh.Opts{
 		Context:     ctx,
-		Port:        22,
+		Port:        sshPort,
 		Username:    "root",
 		AgentSocket: os.Getenv(constants.EnvNameSSHAuthSock),
 		PrivateKey:  []byte(privateKey),
@@ -111,16 +132,14 @@ func (h *Hetzner) ConnectToControlPlaneServer(ctx context.Context, server Contro
 
 	var problems []error
 	if server.PublicIP != "" {
-		opts.Hostname = server.PublicIP
-		connection, err := openControlPlaneSSH(ctx, opts)
+		connection, err := connectDirectly(ctx, opts, server.PublicIP)
 		if err == nil {
 			return connection, nil
 		}
 		problems = append(problems, err)
 	}
 	if server.PrivateIP != "" && server.Gateway != "" {
-		opts.Hostname, opts.Bastion = server.PrivateIP, server.Gateway
-		connection, err := openControlPlaneSSH(ctx, opts)
+		connection, err := connectThroughGateway(ctx, opts, server)
 		if err == nil {
 			return connection, nil
 		}
@@ -130,6 +149,56 @@ func (h *Hetzner) ConnectToControlPlaneServer(ctx context.Context, server Contro
 		return nil, errors.New("it has no address to reach it on")
 	}
 	return nil, errors.Join(problems...)
+}
+
+// connectDirectly reads the server's host key first, and then logs in to nothing else.
+func connectDirectly(ctx context.Context, opts kubeonessh.Opts, address string) (*ServerConnection, error) {
+	key, err := scanHostKey(ctx, address, sshPort)
+	if err != nil {
+		return nil, err
+	}
+	opts.Hostname, opts.HostPublicKey = address, key.Marshal()
+	connection, err := openControlPlaneSSH(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &ServerConnection{Interface: connection, Fingerprint: ssh.FingerprintSHA256(key)}, nil
+}
+
+// connectThroughGateway is connectDirectly for a server only the NAT gateway reaches.
+func connectThroughGateway(ctx context.Context, opts kubeonessh.Opts, server ControlPlaneServer) (*ServerConnection, error) {
+	gatewayKey, err := scanHostKey(ctx, server.Gateway, sshPort)
+	if err != nil {
+		return nil, fmt.Errorf("the NAT gateway: %w", err)
+	}
+	gatewayOpts := opts
+	gatewayOpts.Hostname, gatewayOpts.HostPublicKey = server.Gateway, gatewayKey.Marshal()
+	gateway, err := openControlPlaneSSH(ctx, gatewayOpts)
+	if err != nil {
+		return nil, fmt.Errorf("the NAT gateway: %w", err)
+	}
+	defer func() { _ = gateway.Close() }()
+
+	tunneler, ok := gateway.(executor.Tunneler)
+	if !ok {
+		return nil, errors.New("the connection to the NAT gateway can't reach other servers")
+	}
+	tunnel, err := tunneler.TunnelTo(ctx, "tcp", net.JoinHostPort(server.PrivateIP, strconv.Itoa(sshPort)))
+	if err != nil {
+		return nil, fmt.Errorf("reaching %s through the NAT gateway: %w", server.PrivateIP, err)
+	}
+	key, err := scanHostKeyConn(tunnel, server.PrivateIP, sshPort)
+	if err != nil {
+		return nil, err
+	}
+
+	opts.Hostname, opts.HostPublicKey = server.PrivateIP, key.Marshal()
+	opts.Bastion, opts.BastionHostPublicKey = server.Gateway, gatewayKey.Marshal()
+	connection, err := openControlPlaneSSH(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &ServerConnection{Interface: connection, Fingerprint: ssh.FingerprintSHA256(key)}, nil
 }
 
 // KeepFailoverIPOn makes sure the API's failover IP points to one of these servers' public

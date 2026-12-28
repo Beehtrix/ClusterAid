@@ -56,6 +56,8 @@ cloud:
     ssh:
       port: 22
       useSSHAgent: true
+      knownHosts:                  # the hosts' SSH host keys ; config generate fills this in
+        - "10.97.0.11 ecdsa-sha2-nistp256 AAAA..."
     managementCluster:
       apiServerHost: 10.97.0.1     # this machine, as the hosts see it
     os:

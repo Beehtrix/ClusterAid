@@ -29,6 +29,8 @@ cloud:
   byoh:
     ssh:
       port: 22
+      knownHosts:
+        - "192.0.2.10 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGZvb2Jhcnh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4"
     managementCluster:
       # This machine, as the hosts see it. The hosts' BYOH agents talk to the K3D management
       # cluster's API here until clusterctl move (for as long as the cluster exists with

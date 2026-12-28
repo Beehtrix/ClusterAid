@@ -880,6 +880,11 @@ type (
 	BareMetalSSHConfig struct {
 		Port              uint `yaml:"port"    validate:"required" default:"22"`
 		*SSHKeyPairConfig `     yaml:",inline"`
+
+		// The servers' SSH host keys, one known_hosts line each, as ssh-keyscan prints them.
+		// clusteraid refuses a server that isn't listed, or shows another key. config generate
+		// fills this in.
+		KnownHosts []string `yaml:"knownHosts"`
 	}
 
 	BareMetalControlPlane struct {

@@ -5,8 +5,10 @@ package hetzner
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,43 +16,88 @@ import (
 	"github.com/hetznercloud/hcloud-go/hcloud"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
 	"k8c.io/kubeone/pkg/executor"
 	kubeonessh "k8c.io/kubeone/pkg/ssh"
 
 	"github.com/Obmondo/clusteraid/pkg/config"
 )
 
+// fakeConnection is an open connection, also to a NAT gateway.
+type fakeConnection struct {
+	executor.Interface
+	tunnels []string
+}
+
+func (*fakeConnection) Close() error { return nil }
+
+func (c *fakeConnection) TunnelTo(_ context.Context, _, address string) (net.Conn, error) {
+	c.tunnels = append(c.tunnels, address)
+	return nil, nil
+}
+
+func fakeHostKey(t *testing.T, address string) ssh.PublicKey {
+	t.Helper()
+	public := make([]byte, ed25519.PublicKeySize)
+	copy(public, address)
+	key, err := ssh.NewPublicKey(ed25519.PublicKey(public))
+	require.NoError(t, err)
+	return key
+}
+
 func TestConnectToControlPlaneServer(t *testing.T) {
-	savedConfig, savedOpen := config.ParsedGeneralConfig, openControlPlaneSSH
-	t.Cleanup(func() { config.ParsedGeneralConfig, openControlPlaneSSH = savedConfig, savedOpen })
+	savedConfig, savedOpen, savedScan, savedScanConn := config.ParsedGeneralConfig, openControlPlaneSSH, scanHostKey, scanHostKeyConn
+	t.Cleanup(func() {
+		config.ParsedGeneralConfig, openControlPlaneSSH, scanHostKey, scanHostKeyConn = savedConfig, savedOpen, savedScan, savedScanConn
+	})
 	config.ParsedGeneralConfig = &config.GeneralConfig{Cloud: config.CloudConfig{Hetzner: &config.HetznerConfig{
 		SSHKeyPair: config.HetznerSSHKeyPair{SSHKeyPairConfig: config.SSHKeyPairConfig{PrivateKey: "key"}},
 	}}}
 
+	const public, private, gateway = "203.0.113.4", "10.0.0.4", "203.0.113.9"
+	scanHostKey = func(_ context.Context, address string, _ int) (ssh.PublicKey, error) {
+		return fakeHostKey(t, address), nil
+	}
+	scanHostKeyConn = func(_ net.Conn, address string, _ int) (ssh.PublicKey, error) {
+		return fakeHostKey(t, address), nil
+	}
+
 	var tried []string
-	answers := ""
+	answers := map[string]bool{}
+	gatewayConnection := &fakeConnection{}
 	openControlPlaneSSH = func(_ context.Context, opts kubeonessh.Opts) (executor.Interface, error) {
+		assert.Equal(t, fakeHostKey(t, opts.Hostname).Marshal(), opts.HostPublicKey, "logs in to no other server")
 		route := opts.Hostname
 		if opts.Bastion != "" {
+			assert.Equal(t, fakeHostKey(t, opts.Bastion).Marshal(), opts.BastionHostPublicKey)
 			route += " through " + opts.Bastion
 		}
 		tried = append(tried, route)
-		if route == answers {
-			return nil, nil
+		if !answers[route] {
+			return nil, errors.New(route + " doesn't answer")
 		}
-		return nil, errors.New(route + " doesn't answer")
+		return gatewayConnection, nil
 	}
-	server := ControlPlaneServer{Name: "cp-1", PublicIP: "203.0.113.4", PrivateIP: "10.0.0.4", Gateway: "203.0.113.9"}
+	server := ControlPlaneServer{Name: "cp-1", PublicIP: public, PrivateIP: private, Gateway: gateway}
 
-	answers = "10.0.0.4 through 203.0.113.9"
-	_, err := (&Hetzner{}).ConnectToControlPlaneServer(context.Background(), server)
+	answers = map[string]bool{public: true}
+	connection, err := (&Hetzner{}).ConnectToControlPlaneServer(context.Background(), server)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"203.0.113.4", answers}, tried)
+	assert.Equal(t, ssh.FingerprintSHA256(fakeHostKey(t, public)), connection.Fingerprint)
 
-	answers = "nothing"
+	tried = nil
+	throughGateway := private + " through " + gateway
+	answers = map[string]bool{gateway: true, throughGateway: true}
+	connection, err = (&Hetzner{}).ConnectToControlPlaneServer(context.Background(), server)
+	require.NoError(t, err)
+	assert.Equal(t, []string{public, gateway, throughGateway}, tried)
+	assert.Equal(t, []string{private + ":22"}, gatewayConnection.tunnels)
+	assert.Equal(t, ssh.FingerprintSHA256(fakeHostKey(t, private)), connection.Fingerprint)
+
+	answers = nil
 	_, err = (&Hetzner{}).ConnectToControlPlaneServer(context.Background(), server)
-	require.ErrorContains(t, err, "203.0.113.4 doesn't answer")
-	require.ErrorContains(t, err, "through 203.0.113.9 doesn't answer")
+	require.ErrorContains(t, err, public+" doesn't answer")
+	require.ErrorContains(t, err, "the NAT gateway: "+gateway+" doesn't answer")
 
 	_, err = (&Hetzner{}).ConnectToControlPlaneServer(context.Background(), ControlPlaneServer{Name: "cp-1"})
 	require.ErrorContains(t, err, "no address")

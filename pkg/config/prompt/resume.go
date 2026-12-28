@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -266,6 +267,7 @@ func applyCloudConfigToPromptedConfig(cloud *config.CloudConfig, cfg *PromptedCo
 	case cloud.BareMetal != nil:
 		cfg.CloudProvider = constants.CloudProviderBareMetal
 		cfg.BareMetalSSHPort = firstNonEmpty(uintString(cloud.BareMetal.SSH.Port), cfg.BareMetalSSHPort)
+		cfg.BareMetalKnownHosts = slices.Clone(cloud.BareMetal.SSH.KnownHosts)
 		cfg.BareMetalEndpointHost = firstNonEmpty(
 			cloud.BareMetal.ControlPlane.Endpoint.Host,
 			cfg.BareMetalEndpointHost,
@@ -578,6 +580,7 @@ func applyBYOHConfigToPromptedConfig(cfg *PromptedConfig, byohConfig *config.BYO
 		cfg.BYOHManagementAPIHost,
 	)
 	cfg.BYOHOSVersion = firstNonEmpty(byohConfig.OS.Version, cfg.BYOHOSVersion)
+	cfg.BareMetalKnownHosts = slices.Clone(byohConfig.SSH.KnownHosts)
 	if len(cfg.BareMetalControlPlaneHosts) == 0 {
 		cfg.BareMetalControlPlaneHosts = byohHostAddresses(byohConfig.ControlPlane.Hosts)
 	}

@@ -47,6 +47,7 @@ func (p *bareMetalPrompter) RunCredentialsForm(cfg *PromptedConfig, _ *autoDetec
 		}
 		phase = next
 	}
+	addServerKnownHosts(cfg)
 	return nil
 }
 
