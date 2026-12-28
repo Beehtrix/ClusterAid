@@ -1,8 +1,10 @@
 # E2E tests
 
 - `e2e/prompt`: the interactive prompt, driven in a pseudo-terminal.
-- `e2e/local` (build tag `e2e_local`): local k0s and K3D clusters on a throwaway machine, run by
-  `.github/workflows/e2e-local.yaml`. They need the services in `e2e/compose`:
+- `e2e/local` (build tag `e2e_local`): local k0s and K3D clusters, run by
+  `.github/workflows/e2e-local.yaml` on a throwaway machine. Don't run them on your own: they need
+  `sudo` without a password, and the k0s test moves the running kernel's modules away for a while.
+  They need the services in `e2e/compose`:
 
   ```sh
   docker compose -f e2e/compose/docker-compose.yaml up -d --wait

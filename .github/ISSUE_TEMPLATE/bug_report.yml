@@ -1,0 +1,78 @@
+name: Bug report
+description: Something doesn't work as documented
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Found a security problem? Don't report it here. Use the [private advisory form](https://github.com/Obmondo/clusteraid/security/advisories/new).
+
+  - type: input
+    id: version
+    attributes:
+      label: ClusterAid version
+      description: The output of `clusteraid version`
+    validations:
+      required: true
+
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part is it about
+      options:
+        - Making the config
+        - Creating a cluster
+        - Upgrading or syncing a cluster
+        - Backups and recovery
+        - Argo CD and the installed apps
+        - Git, pull requests and deploy keys
+        - VPN, NetBird and Keycloak
+        - Documentation
+        - Something else
+    validations:
+      required: true
+
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider
+      options:
+        - AWS
+        - AWS EKS
+        - Azure
+        - Azure AKS
+        - Hetzner (HCloud)
+        - Hetzner (bare metal)
+        - Hetzner (hybrid)
+        - BYOH
+        - Bare metal (KubeOne)
+        - Local (K3D)
+        - Local (k0s)
+        - Not provider specific
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: Where you run clusteraid
+      placeholder: Ubuntu 26.04, amd64
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The command you ran, what you expected, and what it did instead
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log
+      description: |
+        The part of the log file that shows the error. Logs are in `~/.config/clusteraid/<cluster>/logs/` (macOS: `~/Library/Application Support/clusteraid/<cluster>/logs/`), or in `logs/` under your `--configs-directory`.
+        Remove tokens, keys, host names and anything else private first. Issues are public.
+      render: text

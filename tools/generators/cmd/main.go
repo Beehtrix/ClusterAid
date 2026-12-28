@@ -51,4 +51,7 @@ func main() {
 
 	// Generate config reference markdown file.
 	generateConfigReference(ctx, &gatheredStructs)
+
+	// Generate CLI reference markdown file.
+	generateCLIReference(ctx)
 }

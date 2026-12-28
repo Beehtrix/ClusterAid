@@ -1,0 +1,56 @@
+name: Feature request
+description: Something ClusterAid should do
+labels:
+  - enhancement
+body:
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part is it about
+      options:
+        - Making the config
+        - Creating a cluster
+        - Upgrading or syncing a cluster
+        - Backups and recovery
+        - Argo CD and the installed apps
+        - Git, pull requests and deploy keys
+        - VPN, NetBird and Keycloak
+        - Documentation
+        - Something else
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you're trying to do, and what gets in the way today
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you'd like
+      description: A command, a config field or a behavior. A rough idea is fine
+    validations:
+      required: true
+
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider
+      description: If it only concerns one
+      options:
+        - AWS
+        - AWS EKS
+        - Azure
+        - Azure AKS
+        - Hetzner (HCloud)
+        - Hetzner (bare metal)
+        - Hetzner (hybrid)
+        - BYOH
+        - Bare metal (KubeOne)
+        - Local (K3D)
+        - Local (k0s)
+        - Not provider specific

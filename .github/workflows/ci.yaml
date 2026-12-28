@@ -32,7 +32,7 @@ jobs:
               - '.github/workflows/**'
             # Anything that can change what the Go jobs build, test, lint or generate: the
             # sources, the files they embed (templates, YAML, JSON) and read in tests
-            # (testdata, golden files), the tool configs, and the generated config reference
+            # (testdata, golden files), the tool configs, and the generated references
             # that check-generated-fresh compares.
             go:
               - '**/*.go'
@@ -50,6 +50,7 @@ jobs:
               - 'e2e/**'
               - 'testdata/**'
               - 'docs/reference/config-reference.md'
+              - 'docs/reference/cli-reference.md'
             markdown:
               - '**/*.md'
               - '.markdownlint-cli2.yaml'

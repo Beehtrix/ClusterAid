@@ -14,7 +14,7 @@ URL="https://endoflife.date/api/kubernetes.json"
 TMP="$(mktemp)"
 INDENTED="$(mktemp)"
 
-if curl -fsSL --max-time 15 "${URL}" -o "${TMP}"; then
+if curl -fsSL --retry 3 --max-time 15 "${URL}" -o "${TMP}"; then
     if jq '.' < "${TMP}" > "${INDENTED}"; then
         mv "${INDENTED}" "${DEST}"
         echo "fetch-k8s-eol: refreshed ${DEST}"
@@ -39,7 +39,7 @@ list_k3s_release_tags() {
     local page i
     for ((i = 0; i < 10; i++)); do
         [ -n "${page_url}" ] || return 0
-        page="$(curl -fsSL --max-time 15 "${page_url}")" || return 1
+        page="$(curl -fsSL --retry 3 --max-time 15 "${page_url}")" || return 1
         jq -r --arg prefix "v$1." \
             '.results[].name | select(startswith($prefix) and test("^v[0-9]+\\.[0-9]+\\.[0-9]+-k3s[0-9]+$"))' \
             <<< "${page}" || return 1

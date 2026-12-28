@@ -6,7 +6,7 @@ The documentation is grouped by what you are trying to do.
 |---|---|
 | [`setup/`](setup/README.md) | Install the CLI and bring up your first cluster |
 | [`operations/`](operations/) | Run a cluster that already exists: add nodes, upgrade, check backups |
-| [`reference/`](reference/) | Look up a config key or a supported Kubernetes version |
+| [`reference/`](reference/) | Look up a config key, a command or a supported Kubernetes version |
 | [`architecture/`](architecture/) | Understand how the CLI and the clusters it builds are put together |
 | [`development/`](development/DEVELOPMENT.md) | Work on the CLI itself: build, release, design specs |
 
@@ -32,6 +32,7 @@ The documentation is grouped by what you are trying to do.
 ## Reference
 
 - [Configuration reference](reference/config-reference.md): every key of `general.yaml` and `secrets.yaml`, generated from the code
+- [CLI reference](reference/cli-reference.md): every command and flag, generated from the code
 - [Kubernetes version support](reference/kubernetes-version-support.md)
 - [Failure reports](reference/failure-reports.md): what clusteraid saves and offers to send when a run fails
 

@@ -2,35 +2,36 @@
 
 Every `cluster` command validates the Kubernetes version in `general.yaml`. It must:
 
-- **start with `v`** — for example `v1.36.2`;
-- be a **released** version: not newer than upstream's `stable.txt`;
-- be a version **your provider has released**: k0s and K3s ship a few days to weeks after upstream, and
+- start with `v`, for example `v1.36.2`;
+- be a released version: not newer than upstream's `stable.txt`;
+- be a version your provider has released: k0s and K3s ship a few days to weeks after upstream, and
   Cluster API and KubeOne stop at a maximum (see below). Only `cluster bootstrap`, `cluster upgrade` and
   `config check` check this;
-- be **`v1.35` or newer**, and **within the range supported for your provider**:
+- be `v1.35` or newer, and within the range supported for your provider:
 
-| ClusterAid | AWS · Azure · Hetzner (Cluster API) | Bare metal (KubeOne, deprecated) |
+| ClusterAid | AWS, Azure, Hetzner (Cluster API) | Bare metal (KubeOne, deprecated) |
 |---|---|---|
-| `v0.34.x` | `v1.35` – `v1.37` | `v1.35` – `v1.36` |
-| `v0.31.11` – `v0.33.x` | `v1.32` – `v1.36` | `v1.34` – `v1.36` |
+| `v0.33.1` and newer | `v1.35` to `v1.37` | `v1.35` to `v1.36` |
+| `v0.31.11` to `v0.33.0` | `v1.32` to `v1.36` | `v1.34` to `v1.36` |
 
-**New clusters.** `config generate` asks for the provider first, then offers the versions that provider can
-install:
+## New clusters
+
+`config generate` asks for the provider first, then offers the versions that provider can install:
 
 | Row | Risk | Version |
 |---|---|---|
-| **Early Adopter** | Medium | the newest minor the provider has, at its newest patch. The newest version isn't always the best one: fewer clusters have run it, and its next upgrade is a new minor version. |
-| **Balanced** ★ | Low | the minor before it, preselected. Fixes only, until its end-of-life date. |
-| **Proven** | Lowest | the minor before that. |
+| Early Adopter | Medium | The newest minor the provider has, at its newest patch. Fewer clusters have run it, and its next upgrade is a new minor version |
+| Balanced ★ | Low | The minor before it, preselected. It only gets fixes, until its end-of-life date |
+| Proven | Lowest | The minor before that |
 
 A new minor isn't offered while its `.0` is the only release, as the first fixes come with `.1`. A config
-already on that minor keeps its row, with a **High** risk, and so does a `.0` when the provider has nothing else.
+already on that minor keeps its row, with a High risk, and so does a `.0` when the provider has nothing else.
 Validation still accepts a `.0`.
 
 Any row is marked when its end of life is under 90 days away. When that's Balanced's, Early Adopter is
 preselected instead, and its note says so.
 
-Where each provider's versions come from:
+### Where each provider's versions come from
 
 | Provider | Versions |
 |---|---|
@@ -46,6 +47,8 @@ Where each provider's versions come from:
 Every provider also stops at the newest minor a kube-prometheus release KubeAid vendors supports, as every
 cluster runs it.
 
+## How the limits are kept up to date
+
 These limits come from `pkg/compatibility/k8s-compatibility.yaml`, built into the binary: the KubeAid release
 clusteraid is built against, the Cluster API, infrastructure provider (CAPA, CAPH, CAPZ), BYOH and
 kube-prometheus versions it pins, and the Kubernetes versions Cluster API, CAPH and kube-prometheus support,
@@ -56,24 +59,27 @@ on main, one column per release line, so each row starts at the line's `.0`. Clu
 main and the pinned release's branch. Rows that drop off a table are kept.
 
 Support for a new Kubernetes minor comes with a clusteraid release: the daily refresh opens a pull request for
-each new KubeAid release, and a clusteraid release ships it. `config generate` sets `forks.kubeaid.version` to
+each new KubeAid release, and a clusteraid release ships it. `config generate` sets `forkURLs.kubeaid.version` to
 the KubeAid release clusteraid is built against. For a loaded config on an older release it asks first, and keeps the
 config's by default, as moving a running cluster upgrades KubeAid and its apps. A newer release, a branch or a
 fork's version stays. `cluster bootstrap`, `cluster upgrade` and `config check` warn about a KubeAid release
 newer than the one clusteraid is built against, as it may expect other chart values. A fork's versions aren't
 compared.
 
-`cluster bootstrap` and `cluster upgrade` also check the KubeAid they clone (`forks.kubeaid.version`, or your
+## What each command checks
+
+`cluster bootstrap` and `cluster upgrade` also check the KubeAid they clone (`forkURLs.kubeaid.version`, or your
 fork), against the versions its own `argocd-helm-charts/capi-cluster/values.yaml` pins, before they create or
 change anything. They refuse a Kubernetes version newer than its Cluster API or CAPH supports, and bootstrap a
 kube-prometheus version it doesn't vendor (unless `--skip-monitoring-setup`). A Cluster API or CAPH release line this clusteraid doesn't know is
 refused too, with what to do: use a newer clusteraid, or a KubeAid release it knows. `config check` doesn't
-clone it : for a KubeAid other than the one clusteraid is built against, it warns that those weren't checked.
+clone it: for a KubeAid other than the one clusteraid is built against, it warns that those weren't checked.
 `cluster recover` and `devenv create` only check that the KubeAid has the BYOH and kube-prometheus versions
 the cluster needs, so a Cluster API line this clusteraid doesn't know can't lock out a running cluster.
+`cluster recover` also refuses a KubeAid release older than `41.1.0`, as its Velero chart can't read the backups.
 
 A newer minor upstream has released but the provider can't install yet is listed under the table with the
-reason, like "1.38 isn't offered : k0s hasn't released 1.38 yet": every reason that applies is listed. End-of-life dates come from
+reason, like "1.38 isn't offered : k0s hasn't released 1.38 yet". Every reason that applies is listed. End-of-life dates come from
 [endoflife.date](https://endoflife.date/kubernetes), with the copy built into the binary as the fallback
 offline. Offline, the rows come from that copy too, and say so. `cluster bootstrap` refuses a version past its
 end-of-life date: `v1.35` reaches it on 2027-02-28.
@@ -83,32 +89,42 @@ hasn't released, like `v1.38.1` on `local-k0s`, fails with the newest version it
 releases can't be reached, it only warns. The other commands skip it, so a newer release elsewhere doesn't lock
 out a cluster that already runs.
 
-**End-of-life versions.** The other commands (`upgrade`, `sync`, `recover`, `delete`, `test` and
-`devenv create`) only warn, so a cluster that has fallen behind can still be recovered, deleted, or upgraded
-one minor at a time. Before `v0.34.0`, every command refused an end-of-life version.
+### End-of-life versions
 
-- **Cluster API clouds** — the Cluster API version your KubeAid release pins must support the Kubernetes
-  version too, and on Hetzner its CAPH: CAPH `v1.1.x` covers `v1.32` – `v1.37`, `v1.0.x` stops at `v1.34`.
-  Use KubeAid `39.0.1` or newer: it pins Cluster API `v1.13.8`, which covers `v1.35` – `v1.37`.
+The other commands (`upgrade`, `sync`, `status`, `recover`, `delete`, `test` and `devenv create`) only warn about a
+version that is past its end-of-life date. Before `v0.33.1`, every command refused one.
+
+That only helps within the supported range. Every command refuses a version below `v1.35` in `general.yaml`, so this
+clusteraid can't recover, sync or delete a cluster that is still on one. In December 2026 no supported version is past
+its date: `v1.35` is the first, on 2027-02-28.
+
+## Per provider and component
+
+- Cluster API clouds: the Cluster API version your KubeAid release pins must support the Kubernetes
+  version too, and on Hetzner its CAPH: CAPH `v1.1.x` covers `v1.32` to `v1.37`, `v1.0.x` stops at `v1.34`.
+  Use KubeAid `42.1.0` or newer, which `cluster recover` needs to restore databases. KubeAid `39.0.1` and newer pin
+  Cluster API `v1.13.8`, which covers `v1.35` to `v1.37`.
   KubeAid `39.0.0` pins Cluster API `v1.11`, which stops at `v1.34`: `cluster bootstrap` refuses `v1.35` or
   newer on it.
-- **Bare metal** — deprecated. Frozen at `v1.35` – `v1.36`: **KubeOne v1.14**, which won't be upgraded,
+- Bare metal: deprecated, and kept at `v1.35` to `v1.36`. It uses KubeOne `v1.14`, which won't be upgraded and
   stops at `v1.36`.
-- **BYOH** — exactly the patch versions Platform9 publishes a Kubernetes bundle for, per
+- BYOH: only the patch versions Platform9 publishes a Kubernetes bundle for, per
   Ubuntu release (`quay.io/platform9/byoh-bundle-ubuntu_<os>_x86-64_k8s:<version>`). In December 2026,
   within the `v1.35`+ range clusteraid accepts: 22.04 `v1.35.6`, `v1.36.5`; 24.04 `v1.35.6`, `v1.35.11`,
   `v1.36.5`, `v1.36.7`; 26.04 `v1.35.11`, `v1.36.7`. Config validation asks the registry and lists the
   versions it has, unless `cloud.byoh.installKubernetes` is `false`.
-- **KubePrometheus** — the newest release compatible with the Kubernetes version, unless
-  `kubePrometheus.version` pins one. For `v1.35` – `v1.37` that's `v0.19.0`, which needs KubeAid `33.0.1`
+- KubePrometheus: the newest release compatible with the Kubernetes version, unless
+  `kubePrometheus.version` pins one. For `v1.35` to `v1.37` that's `v0.19.0`, which needs KubeAid `33.0.1`
   or newer: on an older KubeAid, pin `v0.18.0` (`v1.35` and `v1.36` only). `cluster bootstrap` refuses a
   version your KubeAid doesn't vendor under `build/kube-prometheus/libraries/`, and lists the ones it has.
-- **cgroup v2** — required on every node: kubelet `v1.35` and newer won't start on cgroup v1.
+- cgroup v2 is required on every node: kubelet `v1.35` and newer won't start on cgroup v1.
 
-> **Maintainers:** update the table each release when the supported range, KubeOne version, or a pinned
-> component changes. The `Refresh K8s version data` workflow runs `make fetch-k8s-eol` every day and opens a
-> pull request when the end-of-life data, the K3s images or `k8s-compatibility.yaml` change. Review the
-> kube-prometheus lists against [its README](https://github.com/prometheus-operator/kube-prometheus#compatibility),
-> as they're read from its table, and a new BYOH agent bundle digest : the pull request lists what to check.
-> Approve its CI runs, as it's opened with `GITHUB_TOKEN`. Set the `K8S_REFRESH_REVIEWERS` variable to get a
-> review request. When a source can't be reached or its table has changed, the workflow fails instead.
+## For maintainers
+
+Update the first table each release when the supported range, KubeOne version, or a pinned
+component changes. The `Refresh K8s version data` workflow runs `make fetch-k8s-eol` every day and opens a
+pull request when the end-of-life data, the K3s images or `k8s-compatibility.yaml` change. Review the
+kube-prometheus lists against [its README](https://github.com/prometheus-operator/kube-prometheus#compatibility),
+as they're read from its table, and a new BYOH agent bundle digest: the pull request lists what to check.
+Approve its CI runs, as it's opened with `GITHUB_TOKEN`. Set the `K8S_REFRESH_REVIEWERS` variable to get a
+review request. When a source can't be reached or its table has changed, the workflow fails instead.

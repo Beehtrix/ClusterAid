@@ -1,0 +1,71 @@
+---
+name: Welcome
+
+# pull_request_target can comment on pull requests from forks. Never check out or run the pull request's code here.
+"on":
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  first-pull-request:
+    # Skips bots and the project's own members.
+    if: >-
+      github.event.pull_request.user.type != 'Bot' &&
+      !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Welcome a first-time contributor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          WELCOME: |
+            Thanks for your first pull request to ClusterAid, and welcome!
+
+            A maintainer will review it, usually within a few days. The checks may wait until a maintainer starts them, which is normal for a first pull request. After the merge, your change goes out with the next release.
+          GO_CHANGES: |
+            You changed Go code. `make format`, `make lint` and `make test` run what CI runs. If you changed a config struct, a command or a flag, also run `make run-generators` and commit the result.
+          GOODBYE: |
+            Questions? Ask here, or in [#kubeaid](https://cloud-native.slack.com/archives/C0BLNEHJY8K) on the CNCF Slack ([get an invite](https://slack.cncf.io/)).
+
+            ⭐ Like ClusterAid? [Give it a star](https://github.com/Obmondo/ClusterAid). It helps other people find the project.
+        run: |
+          earlier=$(gh pr list --author "$AUTHOR" --state all --json number --jq "map(select(.number != $NUMBER)) | length")
+          if [ "$earlier" -gt 0 ]; then exit 0; fi
+
+          # One line per commit: how many parents it has, if it is signed off, and its subject.
+          commits=$(gh api --paginate "repos/$GH_REPO/pulls/$NUMBER/commits" \
+            --jq '.[] | "\(.parents | length) \(.commit.message | test("(^|\n)Signed-off-by: ")) \(.commit.message | split("\n")[0])"')
+          files=$(gh api --paginate "repos/$GH_REPO/pulls/$NUMBER/files" --jq '.[].filename')
+          total=$(wc -l <<< "$commits")
+          fix=""
+
+          unsigned=$(grep -c '^1 false' <<< "$commits" || true)
+          if [ "$unsigned" -gt 0 ]; then
+            if [ "$unsigned" -eq 1 ]; then what="1 commit isn't"; else what="$unsigned commits aren't"; fi
+            rebase="git rebase --signoff HEAD~$total"
+            # With a merge commit in the branch, HEAD~N would also rewrite commits that are already on main.
+            if grep -q '^2' <<< "$commits"; then
+              rebase="git fetch https://github.com/$GH_REPO main && git rebase --signoff FETCH_HEAD"
+            fi
+            fix+="- $what signed off. Run \`$rebase\`, then \`git push --force-with-lease\`."$'\n'
+          fi
+
+          # What CI accepts, in upper or lower case.
+          types='feat|fix|docs|chore|ci|test|refactor|perf|style|build|revert'
+          bad=$(grep '^1 ' <<< "$commits" | grep -cviE "^1 (true|false) (merge |($types)(\([^() ]+\))?!?: .)" || true)
+          if [ "$bad" -gt 0 ]; then
+            if [ "$bad" -eq 1 ]; then what="1 commit message doesn't"; else what="$bad commit messages don't"; fi
+            fix+="- $what follow [Conventional Commits](https://github.com/$GH_REPO/blob/main/CONTRIBUTING.md#commit-messages), such as \`fix(helm): ...\`. Use \`git commit --amend\` for your last commit, or \`git rebase -i\` for an older one."$'\n'
+          fi
+
+          {
+            echo "$WELCOME"
+            if [ -n "$fix" ]; then printf 'Before the review, please fix this:\n\n%s\n' "$fix"; fi
+            if grep -qE '\.go$|^go\.(mod|sum)$' <<< "$files"; then echo "$GO_CHANGES"; fi
+            echo "$GOODBYE"
+          } | gh pr comment "$NUMBER" --body-file -

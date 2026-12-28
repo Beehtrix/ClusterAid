@@ -1,9 +1,12 @@
 # Git server specific details.
 git:
+  # Path to a CA certificate (PEM) for a Git server behind a private CA. It doesn't work with an
+  # HTTPS forkURLs.kubeaid.url yet: clusteraid checks that URL without the certificate and
+  # stops. Use the fork's SSH URL, which needs no certificate, and leave this empty.
   caBundlePath:
   # SSH username.
   sshUsername: git
-  # Additional SSH known hosts.
+  # Additional SSH known hosts, one known_hosts line per entry.
   # Merged with known hosts of common Git repo hosting providers (like Azure DevOps, GitLab etc.)
   knownHosts:
   # DisableGitHubApp stops clusteraid from logging in to GitHub for this repo: you add the
@@ -17,7 +20,8 @@ git:
   # when UseSSHAgent is false, and asked for on a terminal if
   # empty; ignored when UseSSHAgent is true (the agent owns
   # the private key — yubikey case — so there's nothing on
-  # disk to point at).
+  # disk to point at). The key must be in OpenSSH format and
+  # have no passphrase.
   privateKeyFilePath:
   # UseSSHAgent flips the SSH key sourcing from "read a file
   # from PrivateKeyFilePath" to "dial $SSH_AUTH_SOCK and ask
@@ -32,7 +36,8 @@ forkURLs:
   kubeaid:
     # KubeAid repo URL. clusteraid only reads it, so a public HTTPS URL works.
     url:
-    # KubeAid tag or branch.
+    # KubeAid tag or branch, for example 42.0.0. Required, except with the Local provider.
+    # "latest" and commit hashes are refused.
     version:
   # Your kubeaid-config repo, which clusteraid pushes the cluster's config to.
   kubeaidConfig:
@@ -48,6 +53,8 @@ forkURLs:
     directory:
 # Kubernetes specific details.
 cluster:
+  # workload runs your apps. vpn hosts NetBird, with Keycloak for its login, for other clusters
+  # to join: it needs the Hetzner provider in hcloud mode, plus acmeEmail, keycloak and netbird.
   type: workload
   # Name of the Kubernetes cluster.
   # 
@@ -59,13 +66,15 @@ cluster:
   k8sVersion:
   # Whether you would like to enable Kubernetes Audit Logging out of the box.
   # Suitable Kubernetes API configurations will be done for you automatically. And they can be
-  # changed using the apiSever struct field.
+  # changed using cluster.apiServer. It works on the same providers as cluster.apiServer.
+  # 
+  # Setting it to false has no effect yet: it's read as unset, and becomes true.
   enableAuditLogging: True
   # ACMEEmail is the contact email used to register with the ACME
   # CA (Let's Encrypt) when cert-manager's ClusterIssuer is
-  # rendered. Required when cluster.keycloak.mode=managed (the
-  # keycloakx and netbird-mgmt Ingresses both need TLS certs);
-  # optional otherwise. Used as Issuer.spec.acme.email.
+  # rendered. Required when cluster.type=vpn (the Keycloak and
+  # NetBird Ingresses need TLS certs) and when cluster.acmeDNS01
+  # is set. Used as Issuer.spec.acme.email.
   acmeEmail:
   # ACMEDNS01 switches the rendered ClusterIssuer's solver from
   # the HTTP-01 default to DNS-01. Required for the split-horizon
@@ -81,18 +90,21 @@ cluster:
     # for (cert-manager's selector.dnsZones). Empty matches every
     # DNS-01 order — fine when this is the only solver.
     dnsZones:
-  # Configuration options for the Kubernetes API server.
+  # Configuration options for the Kubernetes API server. Used on self-managed AWS clusters,
+  # Hetzner and BYOH. EKS, Azure, Bare Metal (KubeOne) and Local ignore it.
   apiServer:
     extraArgs: {}
     extraVolumes: []
     files: []
-  # Lockdown pre-answers the end-of-bootstrap Host Firewall (CCNP)
-  # step. nil = ask interactively (legacy behavior); true = apply
-  # without prompting (CI-safe); false = skip the step.
+  # Lockdown pre-answers the Host Firewall (CCNP) step at the end of
+  # a Hetzner bare-metal or hybrid bootstrap. Unset = ask
+  # interactively; true = apply without prompting (CI-safe);
+  # false = skip the step.
   lockdown:
   # Security selects the optional security ArgoCD Apps. Omitting the
   # block leaves every one of them off, so existing clusters keep
-  # their current app set across an upgrade.
+  # their current app set across an upgrade. The Bare Metal
+  # (KubeOne) provider ignores it.
   security:
     # VulnerabilityScanning deploys trivy-operator together with
     # version-checker. They are one switch because the chart's
@@ -107,18 +119,18 @@ cluster:
   # NetBird's SSO IdP. Required on cluster.type=vpn (mode=managed →
   # clusteraid installs it; mode=external → operator runs it
   # elsewhere). Not supported on workload clusters — access there is
-  # via the NetBird mesh (cluster.netbird.dns), so a keycloak block
+  # via the NetBird mesh (cluster.netbird), so a keycloak block
   # on a workload cluster is rejected.
   keycloak:
     # Mode is "managed" (clusteraid installs Keycloak via the
-    # keycloakx Helm chart on this cluster — VPN clusters only)
-    # or "external" (Keycloak is already running elsewhere;
-    # supply DNS only). Workload clusters must use external.
+    # keycloakx Helm chart on this cluster) or "external" (Keycloak
+    # is already running elsewhere). External also needs
+    # keycloak.netBirdBackendClientSecret in secrets.yaml.
     mode:
     # DNS is the public hostname Keycloak is reachable at, e.g.
     # "keycloak.vpn.acme.com". Required. Used to derive the OIDC
-    # issuer URL the apiserver and kubelogin trust, and (when
-    # Realm is unset) to default the realm name.
+    # issuer URL NetBird trusts, and (when Realm is unset) to
+    # default the realm name.
     dns:
     # Realm is the Keycloak realm name. Optional — when empty,
     # clusteraid derives it from DNS via
@@ -128,22 +140,23 @@ cluster:
     #   keycloak.foo.co.uk     → "foo"
     # Set this explicitly to override the derivation.
     realm:
-  # NetBird declares the NetBird Management instance this VPN
-  # cluster hosts. Only meaningful when cluster.type=vpn AND
-  # cluster.keycloak.mode=managed. NetBird Mgmt's OIDC client
-  # is created in the same Keycloak realm; its public DNS is
-  # used for the redirect URI and audience claim.
+  # NetBird describes the NetBird mesh. Required on a VPN cluster,
+  # which hosts NetBird Management, with either Keycloak mode. On a
+  # workload cluster, set dns and dnsZone to join the mesh of a VPN
+  # cluster, or leave the block out.
   netbird:
     # DNS is the public hostname NetBird Management is reachable at,
-    # e.g. "netbird.vpn.acme.com". Required only for cluster.type=vpn
-    # (enforced in parser/keycloak.go); unused on workload clusters.
+    # e.g. "netbird.vpn.acme.com". Required for cluster.type=vpn. On a
+    # workload cluster, it's the VPN cluster's NetBird, and setting it
+    # installs the netbird-operator, which joins the mesh.
     dns:
-    # DNSZone is the mesh DNS domain peers resolve under — NetBird
-    # Mgmt's --dns-domain, e.g. "mesh.acme.com". Operator-supplied, no
-    # default. Required for cluster.type=vpn and for workload clusters
-    # that join a mesh; absent on workload clusters that don't. Used to
-    # create the DNS zone on NetBird, to drive --dns-domain on VPN
-    # clusters, and to add the kubernetes.<dnsZone> apiserver cert SAN.
+    # DNSZone is the mesh DNS domain peers resolve under, e.g.
+    # "mesh.acme.com". It has no default, and validation doesn't check
+    # that it's there: set it on every cluster in a mesh. VPN clusters
+    # pass it to NetBird Mgmt as --dns-domain. The netbird-operator's
+    # network router, which exposes services to the mesh, is only
+    # installed when it's set, and needs a DNS zone of that name, which
+    # you create in the NetBird dashboard.
     dnsZone:
     # StunDNS is the public hostname Coturn answers STUN queries
     # on, e.g. "stun.vpn.acme.com". Optional: clusteraid derives
@@ -174,7 +187,8 @@ cluster:
     # the derived k8s-<cluster> and k8s-<cluster>-access. Declare a group from ONE
     # cluster only — a duplicate wedges that operator on HTTP 409.
     groups:
-  # Other than the root user, addtional users that you would like to be created in each node.
+  # Other than the root user, additional users that you would like to be created in each node.
+  # The name can't be ubuntu. EKS, AKS, Bare Metal (KubeOne) and Local ignore it.
   # NOTE : Currently, we can't register additional SSH key-pairs against the root user.
   additionalUsers:
   # ArgoCD specific details.
@@ -188,7 +202,8 @@ cluster:
         # when UseSSHAgent is false, and asked for on a terminal if
         # empty; ignored when UseSSHAgent is true (the agent owns
         # the private key — yubikey case — so there's nothing on
-        # disk to point at).
+        # disk to point at). The key must be in OpenSSH format and
+        # have no passphrase.
         privateKeyFilePath:
         # UseSSHAgent flips the SSH key sourcing from "read a file
         # from PrivateKeyFilePath" to "dial $SSH_AUTH_SOCK and ask
@@ -205,7 +220,8 @@ cluster:
         # when UseSSHAgent is false, and asked for on a terminal if
         # empty; ignored when UseSSHAgent is true (the agent owns
         # the private key — yubikey case — so there's nothing on
-        # disk to point at).
+        # disk to point at). The key must be in OpenSSH format and
+        # have no passphrase.
         privateKeyFilePath:
         # UseSSHAgent flips the SSH key sourcing from "read a file
         # from PrivateKeyFilePath" to "dial $SSH_AUTH_SOCK and ask
@@ -240,6 +256,7 @@ cloud:
     tenantID:
     subscriptionID:
     aadApplication:
+      # Object ID of the application's service principal, not its client ID.
       principalID:
     location:
     # AKS flips the cluster to an Azure managed (AKS) control plane,
@@ -253,6 +270,7 @@ cloud:
     # aadApplication must be left unset. Cross-field rules live in
     # pkg/config/parser/validate.go (validateAzureConfig).
     aks:
+    # Name of the storage account created for the cluster's OIDC provider and its backups.
     storageAccount:
     workloadIdentity:
       openIDProviderSSHKeyPair:
@@ -264,7 +282,8 @@ cloud:
         # when UseSSHAgent is false, and asked for on a terminal if
         # empty; ignored when UseSSHAgent is true (the agent owns
         # the private key — yubikey case — so there's nothing on
-        # disk to point at).
+        # disk to point at). The key must be in OpenSSH format and
+        # have no passphrase.
         privateKeyFilePath:
         # UseSSHAgent flips the SSH key sourcing from "read a file
         # from PrivateKeyFilePath" to "dial $SSH_AUTH_SOCK and ask
@@ -293,8 +312,11 @@ cloud:
     # 			  (3) hybrid : The control-plane will be in HCloud, and each node-group can be either in
     # 			               HCloud or Hetzner Bare Metal.
     mode: hcloud
-    # Details about the VPN cluster you have in HCloud.
+    # The VPN cluster this workload cluster is reached through, when you have one in HCloud. Its
+    # servers are attached to this cluster's network, and the load balancers of its
+    # Services get no public address. Ignored on VPN clusters.
     hcloudVPNCluster:
+      # The VPN cluster's cluster.name.
       name:
     # Details about the SSH keypair which will be used to SSH into the HCloud or / and Hetzner
     # Bare Metal server.
@@ -309,7 +331,8 @@ cloud:
       # when UseSSHAgent is false, and asked for on a terminal if
       # empty; ignored when UseSSHAgent is true (the agent owns
       # the private key — yubikey case — so there's nothing on
-      # disk to point at).
+      # disk to point at). The key must be in OpenSSH format and
+      # have no passphrase.
       privateKeyFilePath:
       # UseSSHAgent flips the SSH key sourcing from "read a file
       # from PrivateKeyFilePath" to "dial $SSH_AUTH_SOCK and ask
@@ -320,6 +343,7 @@ cloud:
       useSSHAgent:
     # HCloud specific details.
     hcloud:
+      # Hetzner network zone, for example eu-central. Not a location like hel1.
       zone:
       imageName: ubuntu-26.04
       # NATGatewayServerType is the HCloud server type for the NAT gateway
@@ -334,6 +358,9 @@ cloud:
         hcloudServersSubnetCIDR:
     # Hetzner bare-metal specific details.
     bareMetal:
+      # Erase every disk on each server before the OS is installed. An OS upgrade reinstalls the
+      # servers too, so set it back to false after the first install: it would erase the Ceph and
+      # ZFS data.
       wipeDisks: false
       installImage:
         imagePath: /root/.oldroot/nfs/images/Ubuntu-2604-resolute-amd64-base.tar.zst
@@ -404,12 +431,21 @@ cloud:
           region:
           # Endpoint is the FQDN clients use to reach kube-apiserver
           # (CAPI's controlPlaneEndpoint.host, kubeadm cert SAN,
-          # kubeconfig server URL). Optional: when omitted, the LB
-          # private IP is used as the control-plane endpoint directly
-          # (no public interface, no DNS wait). When set, the LB gets
-          # a public interface during bootstrap and clusteraid waits
-          # for the operator's DNS A-record to land before continuing.
-          # DNS resolution is the operator's responsibility.
+          # kubeconfig server URL). DNS resolution is the operator's
+          # responsibility.
+          # 
+          # Required for a single-node cluster (one control-plane
+          # replica, no HCloud node groups, no hcloudVPNCluster, mode
+          # hcloud): point it at the node's public IP.
+          # 
+          # Optional for other VPN clusters, and for workload clusters
+          # with hcloudVPNCluster: when omitted, the LB private IP is
+          # used as the control-plane endpoint directly (no public
+          # interface, no DNS wait). When set, the LB gets a public
+          # interface during bootstrap and clusteraid waits for the
+          # operator's DNS A-record to land before continuing.
+          # 
+          # Ignored for the remaining workload clusters.
           endpoint:
       bareMetal:
         endpoint:
@@ -454,7 +490,8 @@ cloud:
       # when UseSSHAgent is false, and asked for on a terminal if
       # empty; ignored when UseSSHAgent is true (the agent owns
       # the private key — yubikey case — so there's nothing on
-      # disk to point at).
+      # disk to point at). The key must be in OpenSSH format and
+      # have no passphrase.
       privateKeyFilePath:
       # UseSSHAgent flips the SSH key sourcing from "read a file
       # from PrivateKeyFilePath" to "dial $SSH_AUTH_SOCK and ask
@@ -490,7 +527,8 @@ cloud:
       # when UseSSHAgent is false, and asked for on a terminal if
       # empty; ignored when UseSSHAgent is true (the agent owns
       # the private key — yubikey case — so there's nothing on
-      # disk to point at).
+      # disk to point at). The key must be in OpenSSH format and
+      # have no passphrase.
       privateKeyFilePath:
       # UseSSHAgent flips the SSH key sourcing from "read a file
       # from PrivateKeyFilePath" to "dial $SSH_AUTH_SOCK and ask
@@ -548,6 +586,7 @@ cloud:
     # the API listens on every interface either way, like any Kubernetes node's : the address only
     # goes in its certificate and in a kubeconfig for the other machines.
     lanAddress:
+  # Backups, and what `cluster recover` rebuilds the cluster from. Not supported on AKS.
   disasterRecovery:
     # VeleroBackups is where Velero keeps its backups, on AWS and Azure.
     veleroBackups:
@@ -601,5 +640,10 @@ kubeaidStoragectl:
   # set" and falls back to clusteraid's own version, same as
   # omitting the parent block.
   version:
-# Obmondo customer specific details.
+# Obmondo customer specific details:
+# 
+#   - customerID: your Obmondo customer ID.
+#   - monitoring: send this cluster's alerts to Obmondo. Needs certPath and keyPath.
+#   - certPath, keyPath: the client certificate Obmondo issued, and its private key.
+#     Set both or neither.
 obmondo:

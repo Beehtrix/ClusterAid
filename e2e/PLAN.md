@@ -1,10 +1,12 @@
-# E2E Test Plan for clusteraid
+# E2E test plan for clusteraid
+
+Status: the original plan, only partly followed. What exists is `e2e/prompt`, which drives the prompts, and `e2e/local` (build tag `e2e_local`), which bootstraps Local K3D and k0s clusters in `.github/workflows/e2e-local.yaml`; [README.md](README.md) describes both. The Hetzner, AWS and Azure steps, the mocks, the `KUBEAID_SKIP_APPROVAL` variable and the Makefile targets below were not built.
 
 ## Overview
 
 E2E tests for clusteraid across four provider targets: Local (K3D), Hetzner, AWS, and Azure. Tests use Go's `testing` package with `//go:build e2e` build tag.
 
-## Directory Structure
+## Directory structure
 
 ```
 e2e/
@@ -36,7 +38,7 @@ e2e/
   step4_azure_test.go
 ```
 
-## Required Refactoring
+## Required refactoring
 
 1. **Hetzner client injection**: Modify `NewHetznerCloudProvider()` to accept options for base URL and HTTP client overrides (for Robot and HCloud mocking)
 2. **Interactive approval bypass**: Add `KUBEAID_SKIP_APPROVAL=true` env var check in `GetApproval()`
@@ -44,26 +46,26 @@ e2e/
 
 ---
 
-## Step 1: Local Dev (K3D)
+## Step 1: Local (K3D)
 
-### What to Test
+### What to test
 
 | Test | Description |
 |------|-------------|
 | Management cluster creation | Call `k3d.CreateK3DCluster()`, verify kubeconfig is valid |
 | Full local bootstrap | Run `BootstrapCluster()` with `CloudProviderLocal` config |
-| ArgoCD health | Verify argocd-server, repo-server, application-controller pods are Running |
+| Argo CD health | Verify argocd-server, repo-server, application-controller pods are Running |
 | Sealed Secrets | Verify sealed-secrets-controller pod is Running |
 | Cert-manager | Verify cert-manager pods are Running |
 | Parameter variation | Test with different K8s versions, SkipMonitoringSetup true/false |
 | Idempotency | Call BootstrapCluster twice, verify no errors |
 
-### Chaos Engineering Parameters
+### Failure parameters
 
 - Vary `Cluster.K8sVersion` (e.g., v1.35.x, v1.36.x)
 - Toggle `SkipMonitoringSetup`
 - Toggle `SkipPRWorkflow`
-- Kill ArgoCD pods mid-sync, verify recovery
+- Kill Argo CD pods mid-sync, verify recovery
 - Delete sealed-secrets controller, verify re-creation
 
 ### Prerequisites
@@ -75,9 +77,9 @@ e2e/
 
 ## Step 2: Hetzner
 
-### Mock Strategy
+### Mock strategy
 
-#### Hetzner Robot API Mock (`httptest.Server`)
+#### Hetzner Robot API mock (`httptest.Server`)
 
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
@@ -89,7 +91,7 @@ e2e/
 
 The mock tracks state (which servers are attached to which vswitches) and validates operation sequences.
 
-#### HCloud API Mock (`httptest.Server`)
+#### HCloud API mock (`httptest.Server`)
 
 | Resource | Purpose |
 |----------|---------|
@@ -99,7 +101,7 @@ The mock tracks state (which servers are attached to which vswitches) and valida
 
 Use `hcloud.WithEndpoint()` to point at mock server.
 
-#### Disk Simulation (for bare-metal storage planning)
+#### Disk simulation (for bare-metal storage planning)
 
 **Approach**: Privileged Docker containers with loop devices.
 
@@ -111,12 +113,12 @@ losetup /dev/loop0 /disk0
 
 - Containers expose SSH, Robot API mock returns container IP as server IP
 - `getServerDisks()` SSHes into containers, `lsblk` shows loop devices
-- No real disk wipe — mock Robot API acknowledges installImage requests
+- No real disk wipe: the mock Robot API acknowledges installImage requests
 - Verifies correct API calls were made (server IDs, image paths)
 
 **Why Docker over LXC**: Privileged Docker containers are simpler, more portable, and available on CI runners without extra setup.
 
-### What to Test
+### What to test
 
 | Test | Description |
 |------|-------------|
@@ -128,7 +130,7 @@ losetup /dev/loop0 /disk0
 | HCloud full flow | Bootstrap with mock APIs up to ClusterAPI sync point |
 | Hybrid partial flow | Test network + vswitch + server attachment |
 
-### The Disk Wipe Challenge
+### Disk wipes
 
 The Hetzner Robot setup wipes disks via installImage. In tests:
 - Mock Robot API acknowledges the request without wiping
@@ -140,7 +142,7 @@ The Hetzner Robot setup wipes disks via installImage. In tests:
 
 ## Step 3: AWS (TODO)
 
-### Mock Strategy (future)
+### Mock strategy (future)
 
 - Use `httptest.Server` or `localstack` via testcontainers
 - AWS SDK supports custom HTTP clients and endpoint resolvers
@@ -160,7 +162,7 @@ func TestAWSBootstrap(t *testing.T) {
 
 ## Step 4: Azure (TODO)
 
-### Mock Strategy (future)
+### Mock strategy (future)
 
 - Azure SDK supports custom HTTP transports via `policy.ClientOptions.Transport`
 - Mock identity/credential operations
@@ -177,9 +179,9 @@ func TestAzureBootstrap(t *testing.T) {
 
 ---
 
-## CI Pipeline Integration
+## CI integration
 
-### Makefile Targets
+### Makefile targets
 
 ```makefile
 .PHONY: test-unit
@@ -200,7 +202,7 @@ test-e2e-hetzner:
 test-e2e: test-e2e-local test-e2e-hetzner
 ```
 
-### Gitea Actions Workflow
+### Gitea Actions workflow
 
 Add to `.gitea/workflows/pr.yaml`:
 
@@ -223,7 +225,7 @@ e2e-tests-local:
 
 ---
 
-## Implementation Phases
+## Implementation phases
 
 | Phase | Scope | Timeline |
 |-------|-------|----------|
@@ -234,7 +236,7 @@ e2e-tests-local:
 
 ---
 
-## Key Challenges
+## Known problems
 
 | Challenge | Mitigation |
 |-----------|------------|
@@ -243,4 +245,4 @@ e2e-tests-local:
 | Hetzner disk wipe | Mock Robot API, loop devices for `lsblk` output. |
 | Interactive approval | Skip via env var `KUBEAID_SKIP_APPROVAL=true`. |
 | Long execution times | 30min timeout, separate CI jobs, cache K3D cluster in `TestMain`. |
-| ClusterAPI reconciliation | Test up to sync trigger, verify ArgoCD app calls. |
+| ClusterAPI reconciliation | Test up to sync trigger, verify Argo CD app calls. |
