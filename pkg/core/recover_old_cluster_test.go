@@ -18,10 +18,12 @@ import (
 	"github.com/Obmondo/clusteraid/pkg/utils/kubernetes"
 )
 
+// rebuildWithYes rebuilds with --yes, which answers none of the questions: confirmRebuild does.
 func rebuildWithYes(t *testing.T, messages *[]string) string {
 	t.Helper()
+	confirmRebuild(t)
 	return runStopping(t, messages, func() {
-		RecoverCluster(context.Background(), RecoverClusterArgs{Yes: true})
+		RecoverCluster(context.Background(), RecoverClusterArgs{Kind: string(recoverKindDisasterRecovery), Yes: true})
 	})
 }
 

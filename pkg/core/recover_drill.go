@@ -31,9 +31,6 @@ type drillArgs struct {
 	// managementClusterName is --management-cluster-name, which a drill refuses: its k3d cluster is
 	// always named after the drill.
 	managementClusterName string
-
-	// yes deletes the drill at the end without asking. It answers no other question.
-	yes bool
 }
 
 // drillCloud is what a drill does in the cloud itself. Cluster API creates the rest.
@@ -62,6 +59,8 @@ var (
 	prepareDrillFilesFn            = (*drillRun).prepareFiles
 	remoteBranchExistsFn           = gitUtils.RemoteBranchExists
 	deleteRemoteBranchFn           = gitUtils.DeleteRemoteBranch
+	// The operator is asked before a drill is deleted: --yes doesn't answer for them.
+	drillConsentFn = func() consent { return newConsent(false) }
 )
 
 // drillRun is one drill: a throwaway copy of a cluster, with its databases restored and, when asked,
@@ -113,7 +112,7 @@ func runDrill(ctx context.Context, args drillArgs) {
 			stop(ctx, fmt.Sprintf("%s is a drill of %s, not of %s. Nothing was changed.", homes[0].dir, left.Live, live.Cluster.Name))
 			return
 		}
-		if err := newDrillCleanup(homes[0], provider, newConsent(args.yes)).offerToDelete(ctx, drillStopped); err != nil {
+		if err := newDrillCleanup(homes[0], provider, drillConsentFn()).offerToDelete(ctx, drillStopped); err != nil {
 			stop(ctx, "Part of the earlier drill is still there: "+err.Error())
 		}
 		return
@@ -135,7 +134,7 @@ func runDrill(ctx context.Context, args drillArgs) {
 	// Ctrl+C ends the run's own work before the cleanup asks. The cleanup keeps its own context.
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cleanup := newDrillCleanup(home, provider, newConsent(args.yes))
+	cleanup := newDrillCleanup(home, provider, drillConsentFn())
 	offerToDelete := func() { _ = cleanup.offerToDelete(ctx, drillStopped) }
 	failure.BeforeExit(offerToDelete)
 	stopListening := onInterruptFn(func() {
@@ -214,8 +213,7 @@ func drillFlagsRefusal(args drillArgs) string {
 		return "A drill's k3d cluster is named after the drill, so --" + constants.FlagNameManagementClusterName + " can't be set. Nothing was created."
 	}
 	if !stdinIsTerminal() {
-		return "A drill asks what to restore and before it spends money, and there's no terminal to ask on. " +
-			"--yes only answers whether to delete the drill at the end. Nothing was created."
+		return "A drill asks what to restore and before it spends money, and there's no terminal to ask on. Nothing was created."
 	}
 	return ""
 }
@@ -276,7 +274,7 @@ func planDrill(ctx context.Context, provider drillCloud) (drillPlan, string) {
 		inventories[i].LeaveOut = true
 	}
 	fmt.Println(strings.Join(latestPointLines(inventories, time.Now()), "\n") + "\n")
-	picked, err := newRecoveryPlan(inventories, false)
+	picked, err := newRecoveryPlan(inventories)
 	if err != nil {
 		return refuse("Couldn't ask how to restore the databases", err)
 	}

@@ -470,7 +470,7 @@ func TestDrillAppBoxes(t *testing.T) {
 
 func TestDrillAsksForTheApps(t *testing.T) {
 	messages, _, steps, _ := setUpDrill(t)
-	require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{yes: true}) }))
+	require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{}) }))
 	assert.NotContains(t, *steps, "apps", "databases only is the default")
 
 	messages, _, steps, _ = setUpDrill(t)
@@ -483,7 +483,7 @@ func TestDrillAsksForTheApps(t *testing.T) {
 		*steps = append(*steps, "apps")
 		return nil, nil
 	}
-	require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{yes: true}) }))
+	require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{}) }))
 	assert.Equal(t, []string{"restore", "apps"}, (*steps)[3:5])
 
 	var provider *fakeDrillCloud
@@ -492,7 +492,7 @@ func TestDrillAsksForTheApps(t *testing.T) {
 	readDrillAppsFn = func(context.Context, drillPlan) (*drillApps, error) {
 		return nil, errors.New("crm has the live DNS token")
 	}
-	assert.Contains(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{yes: true}) }), "crm has the live DNS token. Nothing was created.")
+	assert.Contains(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{}) }), "crm has the live DNS token. Nothing was created.")
 	assert.Empty(t, *steps)
 	assert.Empty(t, provider.keys)
 }

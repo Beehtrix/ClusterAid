@@ -62,8 +62,6 @@ type databaseRestores struct {
 	clusterClient  client.Client
 	plan           recoveryPlan
 	skipPRWorkflow bool
-	// yes leaves a database that doesn't come back, with nobody to ask.
-	yes bool
 
 	// left holds the restores the run went on without, and leftWhy what went wrong with each.
 	left    []databaseRestore
@@ -162,9 +160,6 @@ func (r *databaseRestores) choose(ctx context.Context, index int, problem error)
 
 	restore := r.plan.Databases[index]
 	fmt.Println(ui.Hang("  ✗ "+restore.Instance+"  ", ui.Warning(problem.Error()), ui.BoxContentWidth()) + "\n")
-	if r.yes {
-		return leaveForNow, databaseRestore{}, nil
-	}
 
 	for {
 		choice, err := askAfterFailedRestore(restore, !errors.Is(problem, errRestoreGaveUp), r.skipPRWorkflow)
@@ -377,19 +372,14 @@ func writePlan(clusterDir string, plan recoveryPlan) error {
 	return os.WriteFile(path.Join(clusterDir, recoveryPlanFile), rendered, 0o600)
 }
 
-// endWithout ends a run that left a database, after its report: a failure, unless the operator chose to
-// leave it.
+// endWithout ends a run that left a database, after its report. The operator chose to leave it, so
+// it isn't a failure.
 func (r *databaseRestores) endWithout(ctx context.Context) {
 	var names []string
 	for _, restore := range r.left {
 		names = append(names, restore.Instance)
 	}
-	message := "Not every database is back: " + strings.Join(names, " and ") + ". The report above says what to do."
-	if r.yes {
-		stop(ctx, message)
-		return
-	}
-	stopWithoutReport(ctx, message)
+	stopWithoutReport(ctx, "Not every database is back: "+strings.Join(names, " and ")+". The report above says what to do.")
 }
 
 // stoppedRebuildReport is for a rebuild that stops at a database.

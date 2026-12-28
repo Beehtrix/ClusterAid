@@ -86,17 +86,17 @@ func TestRecoverClusterChecksTheBackupsFirst(t *testing.T) {
 		want       string
 		wantCommit bool
 	}{
-		{name: "--yes with a closed secret", yes: true, setUp: func() { readClusterFolderFn = closedSecretFolder }, want: "1 SealedSecret in kubeaid-config"},
-		{name: "--yes with a gap", yes: true, setUp: func() {
+		{name: "--yes still asks about a closed secret", yes: true, setUp: func() { readClusterFolderFn = closedSecretFolder }, want: "Stopped. Nothing was changed."},
+		{name: "--yes still asks about a database with a gap", yes: true, setUp: func() {
 			takeDatabaseInventoryFn = func(context.Context) ([]databaseInventory, error) { return []databaseInventory{gap}, nil }
-		}, want: "keycloak's backups miss log files"},
+		}, wantCommit: true},
 		{name: "stop", setUp: func() { readClusterFolderFn = closedSecretFolder }, want: "Stopped. Nothing was changed."},
 		{name: "the question fails", setUp: func() { readClusterFolderFn = closedSecretFolder }, answerErr: errors.New("no tty"), want: "Nothing was changed"},
 		{name: "go on", setUp: func() { readClusterFolderFn = closedSecretFolder }, answer: true, wantCommit: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			messages, bootstraps, commits := setUpDatabaseRecoverTest(t, constants.OldestDatabaseRecoveryKubeAidVersion)
-			stubDatabaseQuestions(t, true, mustUTC(t, "2026-12-23T09:00:00Z"))
+			asked := stubDatabaseQuestions(t, true, mustUTC(t, "2026-12-23T09:00:00Z"))
 			askTypedClusterName = func(string) error { return nil }
 			askGoOnWithoutSecrets = func(count int) (bool, error) {
 				assert.Equal(t, 1, count)
@@ -110,6 +110,7 @@ func TestRecoverClusterChecksTheBackupsFirst(t *testing.T) {
 			if test.wantCommit {
 				assert.Empty(t, report)
 				assert.Len(t, *commits, 1)
+				assert.NotEmpty(t, *asked, "the databases were asked about")
 				return
 			}
 			assert.Contains(t, report, test.want)
@@ -129,9 +130,9 @@ func TestCancelledSecretsQuestionChangesNothing(t *testing.T) {
 
 	folder, err := closedSecretFolder(t.Context())
 	require.NoError(t, err)
-	_, refusal := checkBackups(RecoverClusterArgs{}, folder, nil, nil, false)
+	_, refusal := checkBackups(folder, nil, nil, false)
 	assert.Equal(t, cancelledUnchanged, refusal)
 	assert.True(t, cancelled)
-	_, refusal = checkBackups(RecoverClusterArgs{Yes: true}, folder, nil, nil, true)
+	_, refusal = checkBackups(folder, nil, nil, true)
 	assert.Empty(t, refusal, "it was asked before")
 }

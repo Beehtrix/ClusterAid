@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/huh"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -233,14 +234,18 @@ func TestBareMetalServersInUseAreNotWiped(t *testing.T) {
 	t.Cleanup(func() { mainClusterAnswersFn = saved })
 
 	mainClusterAnswersFn = func(context.Context) bool { return true }
-	assert.Contains(t, wipeRefusal(context.Background(), RecoverClusterArgs{}), "still answers")
+	assert.Contains(t, wipeRefusal(context.Background()), "still answers")
 
 	mainClusterAnswersFn = func(context.Context) bool { return false }
-	assert.Contains(t, wipeRefusal(context.Background(), RecoverClusterArgs{Yes: true}), "without --yes")
-	assert.Empty(t, wipeRefusal(context.Background(), RecoverClusterArgs{}))
+	assert.Empty(t, wipeRefusal(context.Background()))
 
+	// --yes doesn't skip typing the cluster's name.
 	messages, bootstraps, robot := useBareMetalWithoutDatabases(t)
-	got := runStopping(t, messages, func() { RecoverCluster(context.Background(), RecoverClusterArgs{Yes: true}) })
+	askTypedClusterName = func(string) error { return huh.ErrUserAborted }
+	stubCancel(t)
+	got := runStopping(t, messages, func() {
+		RecoverCluster(context.Background(), RecoverClusterArgs{Kind: string(recoverKindDisasterRecovery), Yes: true})
+	})
 	assert.Contains(t, got, "Nothing was changed")
 	assert.Empty(t, robot.did)
 	assert.Empty(t, *bootstraps)

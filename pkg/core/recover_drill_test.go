@@ -332,6 +332,7 @@ func setUpDrill(t *testing.T) (messages *[]string, provider *fakeDrillCloud, ste
 	origCheck, origRestorePoint := checkDrillBucketKeys, askDatabaseRestore
 	origAll, origKeyCheck := askAllToLatest, checkArgoCDKeyReadOnlyFn
 	origApps, origReadApps, origStartApps := askToStartApps, readDrillAppsFn, startDrillAppsFn
+	origConsent := drillConsentFn
 	t.Cleanup(func() {
 		drillCloudFn, createDevEnvFn, provisionAndSetupMainClusterFn = origCloud, origEnv, origProvision
 		restoreDrillDatabasesFn, prepareDrillFilesFn, gitAuthMethodFn = origRestore, origPrepare, origAuth
@@ -340,11 +341,17 @@ func setUpDrill(t *testing.T) (messages *[]string, provider *fakeDrillCloud, ste
 		checkDrillBucketKeys, askDatabaseRestore = origCheck, origRestorePoint
 		askAllToLatest, checkArgoCDKeyReadOnlyFn = origAll, origKeyCheck
 		askToStartApps, readDrillAppsFn, startDrillAppsFn = origApps, origReadApps, origStartApps
+		drillConsentFn = origConsent
 	})
 	step := func(name string) { *steps = append(*steps, name) }
 
 	drillCloudFn = func() (drillCloud, error) { return provider, nil }
 	stdinIsTerminal = func() bool { return true }
+	// The operator agrees to delete the drill at the end.
+	drillConsentFn = func() consent {
+		agreed, _ := testConsent(false, true, true)
+		return agreed
+	}
 	askDrillName = func(live string) (string, error) { return defaultDrillName(live), nil }
 	takeDatabaseInventoryFn = func(context.Context) ([]databaseInventory, error) {
 		return []databaseInventory{restorableInventory(t)}, nil
@@ -399,7 +406,7 @@ func setUpDrill(t *testing.T) (messages *[]string, provider *fakeDrillCloud, ste
 func TestRunDrill(t *testing.T) {
 	messages, provider, steps, liveHome := setUpDrill(t)
 
-	require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{yes: true}) }))
+	require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{}) }))
 	assert.Equal(t, []string{
 		"prepare", "k3d mgmt-" + testDrill, "provision", "restore",
 		"delete k3d mgmt-" + testDrill, "delete branch " + testDrillBranch,
@@ -460,7 +467,7 @@ func TestCancelledDrillCreatesNothing(t *testing.T) {
 			*messages = append(*messages, "cancelled")
 			testCase.cancel(provider)
 
-			runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{yes: true}) })
+			runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{}) })
 			assert.Empty(t, *steps)
 			assert.Empty(t, provider.keys)
 			assert.Empty(t, provider.deletes)
@@ -488,9 +495,13 @@ func TestRecoverClusterLeavesADrillToCleanUp(t *testing.T) {
 		savedDevEnv(ctx, args)
 	}
 
+	agreed, asked := testConsent(false, true, true)
+	drillConsentFn = func() consent { return agreed }
+
 	require.Empty(t, runStopping(t, messages, func() {
 		RecoverCluster(t.Context(), RecoverClusterArgs{Kind: string(recoverKindDrill), Yes: true})
 	}))
+	assert.NotEmpty(t, asked.asked, "--yes doesn't answer whether to delete the drill")
 	assert.Zero(t, listening)
 	assert.Contains(t, *steps, "restore")
 	assert.Contains(t, *steps, "delete k3d mgmt-"+testDrill)
@@ -528,7 +539,7 @@ func TestDrillRefusals(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			messages, _, steps, _ := setUpDrill(t)
-			args := drillArgs{yes: true}
+			args := drillArgs{}
 			testCase.change(&args)
 			assert.Contains(t, runStopping(t, messages, func() { runDrill(t.Context(), args) }), testCase.want)
 			assert.Empty(t, *steps)
@@ -540,7 +551,7 @@ func TestFailedDrillOffersCleanupAndTheNextRunFinishesIt(t *testing.T) {
 	messages, provider, steps, liveHome := setUpDrill(t)
 	provider.err = errors.New("Hetzner is down")
 
-	assert.Contains(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{yes: true}) }), "Hetzner is down")
+	assert.Contains(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{}) }), "Hetzner is down")
 	assert.FileExists(t, filepath.Join(liveHome, "drills", testDrill, "drill.yaml"), "what's left stays on record")
 
 	// The next run is a new process: it has the live cluster's config and outputs again.
@@ -548,7 +559,7 @@ func TestFailedDrillOffersCleanupAndTheNextRunFinishesIt(t *testing.T) {
 	useDrillConfig(t)
 	constants.OutputsDirectory = liveHome
 	askDrillName = func(string) (string, error) { t.Fatal("started a second drill"); return "", nil }
-	require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{yes: true}) }))
+	require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{}) }))
 	assert.Len(t, provider.deletes, 2)
 	assert.NoDirExists(t, filepath.Join(liveHome, "drills", testDrill))
 }

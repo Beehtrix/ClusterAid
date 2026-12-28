@@ -39,12 +39,12 @@ type RecoverClusterArgs struct {
 	// The k3d cluster's name, from --management-cluster-name.
 	ManagementClusterName string
 
-	// What to recover, from --kind. Empty asks, or with Yes, means disaster recovery.
+	// What to recover, from --kind. Empty asks.
 	Kind string
 
 	SkipPRWorkflow bool
 
-	// Delete what the run leaves on this machine without asking, from --yes.
+	// Delete what the run leaves on this machine without asking, from --yes. It answers no other question.
 	Yes bool
 }
 
@@ -66,8 +66,9 @@ const (
 	readingClusterFolder   = "Reading the cluster's folder in kubeaid-config"
 )
 
-// RecoverCluster asks what to recover, unless a flag says, and runs that kind. However the run
-// ends, it lists what it left on this machine and offers to delete it.
+// RecoverCluster asks what to recover, unless a flag says, and runs that kind. A person must pick and
+// confirm every recovery, so without a terminal it stops first. However the run ends, it lists what it
+// left on this machine and offers to delete it.
 func RecoverCluster(ctx context.Context, args RecoverClusterArgs) {
 	leftovers := newRecoverLeftovers(args.ManagementClusterName, newConsent(args.Yes))
 	offerToDeleteLeftovers := func() { leftovers.offerToDelete(ctx) }
@@ -75,6 +76,14 @@ func RecoverCluster(ctx context.Context, args RecoverClusterArgs) {
 	stopListening := sync.OnceFunc(onInterruptFn(offerToDeleteLeftovers))
 	defer stopListening()
 	defer offerToDeleteLeftovers()
+
+	if !stdinIsTerminal() {
+		// This run made no k3d cluster, and one that's here may belong to an earlier run.
+		leftovers.keepManagementCluster = true
+		stopWithoutReport(ctx, "There's no terminal to ask on. A person must pick and confirm every recovery, so recover "+
+			"doesn't run unattended, with --yes either. Nothing was changed. Run recover in a terminal.")
+		return
+	}
 
 	kind, refusal := chooseRecoverKind(ctx, args)
 	if refusal != "" {
@@ -96,7 +105,7 @@ func RecoverCluster(ctx context.Context, args RecoverClusterArgs) {
 		// A drill cleans up after itself, on Ctrl+C too. What's here besides belongs to the live cluster.
 		leftovers.keepAll = true
 		stopListening()
-		runDrill(ctx, drillArgs{managementClusterName: args.ManagementClusterName, yes: args.Yes})
+		runDrill(ctx, drillArgs{managementClusterName: args.ManagementClusterName})
 
 	case recoverKindDisasterRecovery:
 		recoverFromDisaster(ctx, args)
@@ -117,14 +126,14 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 		return
 	}
 
-	lock, refusal := takeRecoveryLock(ctx, recoverKindDisasterRecovery, !args.Yes && stdinIsTerminal())
+	lock, refusal := takeRecoveryLock(ctx, recoverKindDisasterRecovery, stdinIsTerminal())
 	defer lock.leave(ctx)
 	if refusal != "" {
 		stopWithoutReport(ctx, refusal)
 		return
 	}
 
-	unfinished, refusal := unfinishedRebuild(ctx, !args.Yes && stdinIsTerminal())
+	unfinished, refusal := unfinishedRebuild(ctx, stdinIsTerminal())
 	if refusal != "" {
 		stop(ctx, refusal)
 		return
@@ -169,7 +178,7 @@ func recoverFromDisaster(ctx context.Context, args RecoverClusterArgs) {
 	bootstrapArgs.AppSteps = scope.dumpSteps
 
 	started := time.Now()
-	run := &databaseRestores{plan: plan, skipPRWorkflow: args.SkipPRWorkflow, yes: args.Yes}
+	run := &databaseRestores{plan: plan, skipPRWorkflow: args.SkipPRWorkflow}
 	if len(scope.bareMetal.all()) > 0 {
 		lock.startsChanging()
 	}
@@ -260,16 +269,16 @@ func keyBackupsToRestore(ctx context.Context) (backups []kubernetes.SealedSecret
 }
 
 // planRecovery shows where everything comes back from, asks how to restore the disks and each
-// database the backups buckets hold, shows the plan and, without --yes, has the operator type the cluster's
-// name. With an unfinished rebuild's plan, it shows that one and asks nothing else. It returns a
+// database the backups buckets hold, shows the plan and has the operator type the cluster's name.
+// With an unfinished rebuild's plan, it shows that one and asks nothing else. It returns a
 // refusal when the run must stop; this run has changed nothing by then.
 func planRecovery(
 	ctx context.Context, args RecoverClusterArgs, keyBackups []kubernetes.SealedSecretsKeyBackup, unfinished *recoveryPlan,
 ) (recoveryPlan, recoveryScope, string) {
-	if !args.Yes && !stdinIsTerminal() {
+	if !stdinIsTerminal() {
 		failure.MarkNotAFailure()
-		return recoveryPlan{}, recoveryScope{}, "There's no terminal to confirm the recovery on, and --yes wasn't set. " +
-			"Nothing was changed. Run recover in a terminal, or with --yes to restore everything to its latest point."
+		return recoveryPlan{}, recoveryScope{}, "There's no terminal to confirm the recovery on. Nothing was changed. " +
+			"Run recover in a terminal."
 	}
 
 	var inventories []databaseInventory
@@ -287,10 +296,10 @@ func planRecovery(
 	}
 
 	if unfinished == nil {
-		inventories, err = folder.addAppInventories(ctx, inventories, !args.Yes)
+		inventories, err = folder.addAppInventories(ctx, inventories, stdinIsTerminal())
 	}
 	if err == nil {
-		err = folder.addDumps(ctx, !args.Yes, unfinished.began())
+		err = folder.addDumps(ctx, stdinIsTerminal(), unfinished.began())
 	}
 	if errors.Is(err, huh.ErrUserAborted) {
 		exitCancelledFn()
@@ -300,7 +309,7 @@ func planRecovery(
 		return recoveryPlan{}, recoveryScope{}, "Couldn't read the apps' database backups: " + err.Error() + ". Nothing was changed."
 	}
 
-	secrets, refusal := checkBackups(args, folder, keyBackups, inventories, unfinished != nil)
+	secrets, refusal := checkBackups(folder, keyBackups, inventories, unfinished != nil)
 	if refusal != "" {
 		return recoveryPlan{}, recoveryScope{}, refusal
 	}
@@ -308,7 +317,7 @@ func planRecovery(
 	scope := newRecoveryScope(keyBackups, inventories, folder)
 	scope.secrets = secrets
 	if unfinished == nil && config.UsingHetznerBareMetal() {
-		if refusal := wipeRefusal(ctx, args); refusal != "" {
+		if refusal := wipeRefusal(ctx); refusal != "" {
 			return recoveryPlan{}, recoveryScope{}, refusal
 		}
 		progress.While(os.Stderr, "Looking up the servers in Hetzner Robot",
@@ -331,7 +340,7 @@ func planRecovery(
 	}
 	if unfinished == nil {
 		scope.printOverview()
-		plan, err = askRecoveryPlan(ctx, &scope, inventories, args.Yes)
+		plan, err = askRecoveryPlan(ctx, &scope, inventories)
 	}
 	if plan.Volumes != nil {
 		scope.volumes = plan.Volumes.Backup != ""
@@ -349,9 +358,6 @@ func planRecovery(
 
 	fmt.Println(ui.RenderBox(title, ui.Accent,
 		scope.planLines(plan, args.SkipPRWorkflow, time.Now(), ui.BoxContentWidth())...))
-	if args.Yes {
-		return plan, scope, ""
-	}
 	err = askTypedClusterName(plan.Cluster)
 	if errors.Is(err, huh.ErrUserAborted) {
 		exitCancelledFn()
@@ -364,12 +370,12 @@ func planRecovery(
 }
 
 // askRecoveryPlan asks which backup the disks come from, then how to restore each database.
-func askRecoveryPlan(ctx context.Context, scope *recoveryScope, inventories []databaseInventory, yes bool) (recoveryPlan, error) {
-	volumes, err := newVolumeRestore(ctx, scope, yes)
+func askRecoveryPlan(ctx context.Context, scope *recoveryScope, inventories []databaseInventory) (recoveryPlan, error) {
+	volumes, err := newVolumeRestore(ctx, scope)
 	if err != nil {
 		return recoveryPlan{}, err
 	}
-	plan, err := newRecoveryPlan(inventories, yes)
+	plan, err := newRecoveryPlan(inventories)
 	plan.Volumes = volumes
 	for _, dump := range scope.dumps {
 		plan.Dumps = append(plan.Dumps, dump.name)

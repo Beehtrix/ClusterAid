@@ -157,7 +157,7 @@ func (l *recoveryLock) takeOver(ctx context.Context, kind recoverKind, found []b
 	if !canAsk {
 		failure.MarkNotAFailure()
 		return fmt.Sprintf("%s in %s says %s started recovering this cluster%s. Nothing was changed. If that run "+
-			"has stopped for good, run recover in a terminal, without --yes, to take over.",
+			"has stopped for good, run recover in a terminal to take over.",
 			recoveryLockObject, l.bucketName, record.By, record.since()), false
 	}
 

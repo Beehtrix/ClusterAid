@@ -150,9 +150,11 @@ func TestRecoverClusterStopsWhenNotReady(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			messages, bootstraps, _ := setUpVolumesTest(t, kubernetes.VeleroBackup{Name: "nightly", Taken: time.Now()})
 			recordReadiness(t, tc.fail, tc.failure)
+			confirmRebuild(t)
+			askVolumes = func([]kubernetes.VeleroBackup, int) (int, error) { return 0, nil }
 
 			report := runStopping(t, messages, func() {
-				RecoverCluster(context.Background(), RecoverClusterArgs{Yes: true})
+				RecoverCluster(context.Background(), RecoverClusterArgs{Kind: string(recoverKindDisasterRecovery)})
 				require.Len(t, *bootstraps, 1)
 				(*bootstraps)[0].BeforeAppSync(context.Background(), nil)
 			})

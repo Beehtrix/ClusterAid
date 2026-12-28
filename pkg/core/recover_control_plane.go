@@ -57,9 +57,9 @@ func controlPlaneRefusal() string {
 // Once the snapshot is swapped in, a run that stops leaves its plan on the restore node, and the
 // next one carries on from it. Before that, the next one starts again.
 func recoverControlPlane(ctx context.Context, args RecoverClusterArgs) {
-	if args.Yes || !stdinIsTerminal() {
+	if !stdinIsTerminal() {
 		stopWithoutReport(ctx, "Restoring the control plane rolls the cluster back, so someone has to pick the snapshot and type "+
-			"the cluster's name. Nothing was changed. Run recover in a terminal, without --yes.")
+			"the cluster's name. Nothing was changed. Run recover in a terminal.")
 		return
 	}
 	// The kind question has it already.

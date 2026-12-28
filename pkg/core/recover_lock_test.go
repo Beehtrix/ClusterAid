@@ -138,7 +138,7 @@ func TestRecoveryLockOfAStoppedRun(t *testing.T) {
 		assert.Nil(t, bucket.content)
 	})
 
-	t.Run("after it the lock stays, and a rerun here carries on, with --yes too", func(t *testing.T) {
+	t.Run("after it the lock stays, and a rerun here carries on without a question", func(t *testing.T) {
 		bucket := setUpLockTest(t)
 		first, _ := takeTestLock(t, true)
 		first.startsChanging()
@@ -178,7 +178,7 @@ func TestAnotherRunsRecoveryLock(t *testing.T) {
 		bucket := setUpLockTest(t)
 		bucket.content = otherLock(t, "other")
 		lock, refusal := takeTestLock(t, false)
-		for _, want := range []string{"peer@laptop", "27 Dec 10:41 UTC", "demo-backups", "Nothing was changed", "without --yes"} {
+		for _, want := range []string{"peer@laptop", "27 Dec 10:41 UTC", "demo-backups", "Nothing was changed", "in a terminal to take over"} {
 			assert.Contains(t, refusal, want)
 		}
 		lock.leave(t.Context())
@@ -322,6 +322,14 @@ func TestRecoveryLockScreen(t *testing.T) {
 }
 
 func TestRebuildHoldsTheLock(t *testing.T) {
+	rebuild := func(t *testing.T, messages *[]string) string {
+		t.Helper()
+		confirmRebuild(t)
+		return runStopping(t, messages, func() {
+			RecoverCluster(t.Context(), RecoverClusterArgs{Kind: string(recoverKindDisasterRecovery)})
+		})
+	}
+
 	t.Run("from before commit 1 to after commit 2", func(t *testing.T) {
 		messages, bootstraps, commits := setUpDatabaseRecoverTest(t, constants.OldestDatabaseRecoveryKubeAidVersion)
 		bucket := useLockBucket(t)
@@ -337,7 +345,7 @@ func TestRebuildHoldsTheLock(t *testing.T) {
 			args.AfterAppsUp(ctx)
 			assert.Nil(t, bucket.content)
 		}
-		assert.Empty(t, runStopping(t, messages, func() { RecoverCluster(t.Context(), RecoverClusterArgs{Yes: true}) }))
+		assert.Empty(t, rebuild(t, messages))
 		assert.Len(t, *commits, 2)
 		assert.Len(t, *bootstraps, 1)
 	})
@@ -347,7 +355,7 @@ func TestRebuildHoldsTheLock(t *testing.T) {
 		bucket := useLockBucket(t)
 		writeEmptyGeneralConfig(t)
 		commitToKubeAidConfigFn = func(context.Context, bool, string, clusterFolderChange) error { return errors.New("no push") }
-		report := runStopping(t, messages, func() { RecoverCluster(t.Context(), RecoverClusterArgs{Yes: true}) })
+		report := rebuild(t, messages)
 		assert.Contains(t, report, "no push")
 		assert.Nil(t, bucket.content)
 	})
@@ -357,19 +365,26 @@ func TestRebuildHoldsTheLock(t *testing.T) {
 		bucket := useLockBucket(t)
 		writeEmptyGeneralConfig(t)
 		bootstrapClusterFn = func(ctx context.Context, _ BootstrapClusterArgs) { stop(ctx, "no servers") }
-		runStopping(t, messages, func() { RecoverCluster(t.Context(), RecoverClusterArgs{Yes: true}) })
+		rebuild(t, messages)
 		assert.NotNil(t, bucket.content)
 	})
 
-	t.Run("another run has it", func(t *testing.T) {
+	t.Run("another run has it, and --yes still asks to take over", func(t *testing.T) {
 		messages, bootstraps, commits := setUpDatabaseRecoverTest(t, constants.OldestDatabaseRecoveryKubeAidVersion)
 		useLockBucket(t).content = otherLock(t, "other")
 		readUnfinishedPlanFn = func(context.Context, recoverKind) (*recoveryPlan, error) {
 			t.Fatal("read the plan while another run can change it")
 			return nil, nil
 		}
-		report := runStopping(t, messages, func() { RecoverCluster(t.Context(), RecoverClusterArgs{Yes: true}) })
-		assert.Contains(t, report, "peer@laptop")
+		stubCancel(t)
+		askTakeOverRecoverFn = func(record recoveryLockRecord, _ string) error {
+			assert.Equal(t, "peer@laptop", record.By)
+			return huh.ErrUserAborted
+		}
+		report := runStopping(t, messages, func() {
+			RecoverCluster(t.Context(), RecoverClusterArgs{Kind: string(recoverKindDisasterRecovery), Yes: true})
+		})
+		assert.Equal(t, cancelledUnchanged, report)
 		assert.Empty(t, *commits)
 		assert.Empty(t, *bootstraps)
 	})

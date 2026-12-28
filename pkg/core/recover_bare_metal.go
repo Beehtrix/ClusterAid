@@ -187,14 +187,9 @@ func findBareMetalServers(layout bareMetalLayout) (bareMetalServers, string) {
 	return bareMetalServers{reinstalled: reinstalled, retired: retired}, ""
 }
 
-// wipeRefusal says why a run mustn't wipe the servers, or "". A cluster that still answers may be fine,
-// and with --yes nobody reads which disks are wiped.
-func wipeRefusal(ctx context.Context, args RecoverClusterArgs) string {
+// wipeRefusal says why a run mustn't wipe the servers, or "". A cluster that still answers may be fine.
+func wipeRefusal(ctx context.Context) string {
 	cluster := config.ParsedGeneralConfig.Cluster.Name
-	if args.Yes {
-		return "This recovery wipes the disks of " + cluster + "'s bare-metal servers, so somebody must confirm it. " +
-			"Nothing was changed. Run recover in a terminal, without --yes."
-	}
 	if mainClusterAnswersFn(ctx) {
 		return fmt.Sprintf("%s still answers, and this recovery would wipe its servers' disks. Nothing was changed. If it's "+
 			"broken for good, power off its control plane servers in Hetzner Robot, then run recover again. To restore "+

@@ -41,10 +41,8 @@ var (
 // without the cluster's general.yaml: it fetches the copy bootstrap committed to kubeaid-config.
 // Unless a flag says which cluster, it asks.
 func prepareRecoverCommand(ctx context.Context) error {
-	if !recoverYes {
-		if err := configSetup.AskWhichCluster(ctx); err != nil {
-			return fmt.Errorf("choosing the cluster: %w", err)
-		}
+	if err := configSetup.AskWhichCluster(ctx); err != nil {
+		return fmt.Errorf("choosing the cluster: %w", err)
 	}
 	if err := configSetup.FetchMissingGeneralConfig(ctx, recoverConfigSource); err != nil {
 		return fmt.Errorf("fetching general.yaml from kubeaid-config: %w", err)
@@ -62,7 +60,7 @@ func init() {
 
 	RecoverCmd.PersistentFlags().
 		StringVar(&recoverKind, constants.FlagNameKind, "",
-			"What to recover: "+core.RecoverKindNames()+" (asked when omitted; disaster-recovery with --yes)",
+			"What to recover: "+core.RecoverKindNames()+" (asked when omitted)",
 		)
 
 	RecoverCmd.PersistentFlags().

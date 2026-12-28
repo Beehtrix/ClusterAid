@@ -126,18 +126,14 @@ func clusterFolderFile(file string) string {
 	return path.Join("k8s", config.ParsedGeneralConfig.Forks.KubeaidConfigFork.Directory, file)
 }
 
-// newVolumeRestore asks which Velero backup the disks come from, or with yes, takes the first. It's
-// nil when there is none.
-func newVolumeRestore(ctx context.Context, scope *recoveryScope, yes bool) (*volumeRestore, error) {
+// newVolumeRestore asks which Velero backup the disks come from. It's nil when there is none.
+func newVolumeRestore(ctx context.Context, scope *recoveryScope) (*volumeRestore, error) {
 	if len(scope.backups) == 0 {
 		return nil, nil
 	}
-	picked := 0
-	if !yes {
-		var err error
-		if picked, err = askVolumes(scope.backups, scope.expiring); err != nil {
-			return nil, err
-		}
+	picked, err := askVolumes(scope.backups, scope.expiring)
+	if err != nil {
+		return nil, err
 	}
 	if picked == withoutVolumes {
 		return &volumeRestore{}, nil
@@ -145,7 +141,6 @@ func newVolumeRestore(ctx context.Context, scope *recoveryScope, yes bool) (*vol
 
 	backup := scope.backups[picked]
 	var disks kubernetes.VeleroBackupDisks
-	var err error
 	progress.While(os.Stderr, readingVeleroBackups, func() { disks, err = readVeleroBackupDisksFn(ctx, scope.velero, backup.Name) })
 	if err != nil {
 		return nil, fmt.Errorf("reading which disks are in the Velero backup %s: %w", backup.Name, err)

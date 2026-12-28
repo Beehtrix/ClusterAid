@@ -88,12 +88,12 @@ func TestChooseRecoverKind(t *testing.T) {
 		assert.Len(t, (*asked)[0], 4)
 	})
 
-	t.Run("--yes stays disaster recovery", func(t *testing.T) {
+	t.Run("--yes still asks", func(t *testing.T) {
 		asked := setUp(t)
 		kind, refusal := chooseRecoverKind(context.Background(), RecoverClusterArgs{Yes: true})
 		assert.Empty(t, refusal)
-		assert.Equal(t, recoverKindDisasterRecovery, kind)
-		assert.Empty(t, *asked)
+		assert.Equal(t, recoverKindRestoreInPlace, kind)
+		assert.Len(t, *asked, 1)
 	})
 
 	t.Run("an app may have database backups when ClusterAid's own don't", func(t *testing.T) {
@@ -116,7 +116,7 @@ func TestChooseRecoverKind(t *testing.T) {
 	t.Run("--kind picks without asking", func(t *testing.T) {
 		asked := setUp(t)
 		for _, choice := range recoverKindChoices() {
-			kind, refusal := chooseRecoverKind(context.Background(), RecoverClusterArgs{Kind: string(choice.kind), Yes: true})
+			kind, refusal := chooseRecoverKind(context.Background(), RecoverClusterArgs{Kind: string(choice.kind)})
 			assert.Empty(t, refusal)
 			assert.Equal(t, choice.kind, kind)
 		}

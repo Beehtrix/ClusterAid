@@ -236,13 +236,20 @@ func TestRecoverControlPlaneRefuses(t *testing.T) {
 		})
 	}
 
-	t.Run("without a terminal, or with --yes", func(t *testing.T) {
+	t.Run("without a terminal", func(t *testing.T) {
 		w, messages := setUpEtcdTest(t)
-		message := runStopping(t, messages, func() {
-			RecoverCluster(context.Background(), RecoverClusterArgs{Kind: string(recoverKindControlPlane), Yes: true})
-		})
-		assert.Contains(t, message, "without --yes")
+		stdinIsTerminal = func() bool { return false }
+		assert.Contains(t, w.run(t, messages), "Nothing was changed. Run recover in a terminal.")
 		assert.Empty(t, w.events)
+	})
+
+	t.Run("--yes still has the cluster's name typed", func(t *testing.T) {
+		w, messages := setUpEtcdTest(t)
+		assert.Empty(t, runStopping(t, messages, func() {
+			RecoverCluster(context.Background(), RecoverClusterArgs{Kind: string(recoverKindControlPlane), Yes: true})
+		}))
+		require.NotEmpty(t, w.events)
+		assert.Equal(t, "confirm", w.events[0])
 	})
 
 	t.Run("cancelled at the cluster's name", func(t *testing.T) {

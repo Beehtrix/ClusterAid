@@ -390,8 +390,9 @@ func TestRestoreInPlaceChangesNothingBeforeCommit1(t *testing.T) {
 			arrange:    func(*testing.T, *inPlaceWorld) { stdinIsTerminal = func() bool { return false } },
 			wantReport: "Nothing was changed",
 		},
-		"--yes picks nothing": {
-			arrange: func(*testing.T, *inPlaceWorld) {}, args: RecoverClusterArgs{Yes: true}, wantReport: "Nothing was changed",
+		"--yes still asks which databases": {
+			arrange: func(t *testing.T, w *inPlaceWorld) { w.pick(t) }, args: RecoverClusterArgs{Yes: true},
+			wantReport: "No database was picked. Nothing was changed.",
 		},
 		"every database is left as it is": {
 			arrange: func(t *testing.T, w *inPlaceWorld) { w.pick(t) }, wantReport: "No database was picked. Nothing was changed.",
@@ -545,11 +546,8 @@ func TestRestoreInPlaceCarriesOn(t *testing.T) {
 
 				assert.Empty(t, w.run(t, RecoverClusterArgs{Yes: yes}))
 
-				var want []string
-				if !yes {
-					want = append(want, "confirm")
-				}
-				want = append(append(append(want, "commit: recovery settings"), test.want...),
+				// --yes doesn't skip the confirm.
+				want := append(append([]string{"confirm", "commit: recovery settings"}, test.want...),
 					"base backup keycloak", "commit: back to normal after the recovery")
 				assert.Equal(t, want, w.events)
 				assert.Equal(t, newUID(testKeycloak), w.uidOf(t, testKeycloak))
@@ -649,6 +647,7 @@ func TestRestoreInPlaceLeavesK3dAlone(t *testing.T) {
 	deleted := false
 	deleteK3DClusterFn = func(context.Context, string) error { deleted = true; return nil }
 
+	w.pick(t)
 	assert.Contains(t, w.run(t, RecoverClusterArgs{Yes: true}), "Nothing was changed")
 	assert.False(t, deleted)
 }

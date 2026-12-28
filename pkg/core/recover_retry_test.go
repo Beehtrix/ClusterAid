@@ -125,7 +125,7 @@ func TestFailedRestoreToAnotherPoint(t *testing.T) {
 
 func TestFailedRestoreLeft(t *testing.T) {
 	for _, yes := range []bool{false, true} {
-		t.Run(map[bool]string{false: "chosen", true: "with --yes"}[yes], func(t *testing.T) {
+		t.Run(map[bool]string{false: "chosen", true: "chosen with --yes too"}[yes], func(t *testing.T) {
 			w := setUpInPlaceTest(t)
 			plan := unfinishedKeycloak()
 			plan.Databases = append(plan.Databases, databaseRestore{
@@ -134,11 +134,10 @@ func TestFailedRestoreLeft(t *testing.T) {
 			})
 			w.unfinished, w.brokenRestore = plan, constants.PostgresInstanceKeycloak
 			askChooseAgain = func() (bool, error) { return false, nil }
-			if !yes {
-				w.answer(t, nil, leaveForNow)
-			}
+			w.answer(t, nil, leaveForNow)
 
 			assert.Contains(t, w.run(t, RecoverClusterArgs{Yes: yes}), "Not every database is back: keycloak.")
+			assert.Contains(t, w.events, "ask keycloak")
 
 			report := savedReport(t)
 			t.Log("\n" + report)
@@ -256,9 +255,10 @@ func TestRebuildWaitsForItsDatabases(t *testing.T) {
 		assert.Contains(t, w.events, "delete Pod keycloakx/app-0", "the app reads the new login")
 	})
 
-	t.Run("left with --yes", func(t *testing.T) {
+	t.Run("left for now", func(t *testing.T) {
 		w, run := rebuilt(t)
-		w.brokenRestore, run.yes = constants.PostgresInstanceKeycloak, true
+		w.brokenRestore = constants.PostgresInstanceKeycloak
+		w.answer(t, nil, leaveForNow)
 
 		ran, waits := hookRuns(t, w, run)
 

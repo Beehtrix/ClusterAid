@@ -311,7 +311,7 @@ func TestReadAppInventories(t *testing.T) {
 	answer()
 	_, unread, err = readAppInventories(context.Background(), databases, false)
 	require.NoError(t, err)
-	assert.Len(t, unread, 2, "with --yes there's nobody to ask")
+	assert.Len(t, unread, 2, "without a terminal there's nobody to ask")
 
 	reset()
 	askBucketKeys = func(string, string) (*config.S3Credentials, error) { return nil, huh.ErrUserAborted }
@@ -402,7 +402,7 @@ func TestRebuildWaitsForAppDatabases(t *testing.T) {
 		t.Cleanup(func() { databaseRestoreTimeout = savedTimeout })
 		databaseRestoreTimeout = 20 * time.Millisecond
 		keycloak := unfinishedKeycloak().Databases[0]
-		return w, &databaseRestores{plan: recoveryPlan{Databases: []databaseRestore{keycloak, crmRestore()}}, yes: true}
+		return w, &databaseRestores{plan: recoveryPlan{Databases: []databaseRestore{keycloak, crmRestore()}}}
 	}
 
 	t.Run("restored", func(t *testing.T) {
@@ -414,13 +414,14 @@ func TestRebuildWaitsForAppDatabases(t *testing.T) {
 		assert.Equal(t, []string{"base backup crm"}, w.events, "Keycloak was waited for while its app started")
 	})
 
-	t.Run("not there, with nobody to ask", func(t *testing.T) {
+	t.Run("not there, and left for now", func(t *testing.T) {
 		w, run := setUp(t)
+		w.answer(t, nil, leaveForNow)
 		_, err := run.waitForAppDatabases(context.Background(), w.client)
 		require.NoError(t, err)
 		require.Len(t, run.left, 1)
 		assert.Equal(t, "crm", run.left[0].Instance)
-		assert.Empty(t, w.events)
+		assert.Equal(t, []string{"ask crm"}, w.events)
 	})
 }
 

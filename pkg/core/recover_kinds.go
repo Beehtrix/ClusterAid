@@ -84,9 +84,9 @@ var (
 	exitCancelledFn      = exitCancelled
 )
 
-// chooseRecoverKind returns the kind from --kind, or asks. Without a question to ask (--yes, no
-// terminal, or nothing else that works here) it's disaster recovery, whose own checks then say
-// what's missing. It returns a refusal when the run must stop.
+// chooseRecoverKind returns the kind from --kind, or asks. When nothing else works here, it's
+// disaster recovery, whose own checks then say what's missing. It returns a refusal when the run
+// must stop.
 func chooseRecoverKind(ctx context.Context, args RecoverClusterArgs) (recoverKind, string) {
 	choices := recoverKindChoices()
 
@@ -101,7 +101,7 @@ func chooseRecoverKind(ctx context.Context, args RecoverClusterArgs) (recoverKin
 
 	offered := slices.DeleteFunc(slices.Clone(choices), func(choice recoverKindChoice) bool { return choice.refusal() != "" })
 	onlyDisasterRecovery := len(offered) == 0 || (len(offered) == 1 && offered[0].kind == recoverKindDisasterRecovery)
-	if args.Yes || !stdinIsTerminal() || onlyDisasterRecovery {
+	if onlyDisasterRecovery {
 		return recoverKindDisasterRecovery, ""
 	}
 

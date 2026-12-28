@@ -285,14 +285,15 @@ func TestAgo(t *testing.T) {
 	}
 }
 
-func TestNewRecoveryPlanWithYes(t *testing.T) {
+func TestNewRecoveryPlanAllToTheLatest(t *testing.T) {
 	useRecoveryConfig(t, "42.1.0")
 	empty := databaseInventory{
 		backedUpDatabase: backedUpDatabase{instance: constants.PostgresInstanceNetBird, namespace: constants.NamespaceNetBird},
 		Revision:         1,
 	}
 
-	plan, err := newRecoveryPlan([]databaseInventory{restorableInventory(t), empty}, true)
+	stubDatabaseQuestions(t, true, time.Time{})
+	plan, err := newRecoveryPlan([]databaseInventory{restorableInventory(t), empty})
 	require.NoError(t, err)
 
 	require.Len(t, plan.Databases, 2)
@@ -331,7 +332,7 @@ func TestNewRecoveryPlanAsks(t *testing.T) {
 
 	t.Run("all to the latest", func(t *testing.T) {
 		asked := stubDatabaseQuestions(t, true, target)
-		plan, err := newRecoveryPlan(both, false)
+		plan, err := newRecoveryPlan(both)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"all"}, *asked)
 		assert.Equal(t, restoreLatest, plan.Databases[0].Restore)
@@ -340,7 +341,7 @@ func TestNewRecoveryPlanAsks(t *testing.T) {
 
 	t.Run("each database", func(t *testing.T) {
 		asked := stubDatabaseQuestions(t, false, target)
-		plan, err := newRecoveryPlan(both, false)
+		plan, err := newRecoveryPlan(both)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"all", "keycloak 1 of 2", "netbird 2 of 2"}, *asked)
 		assert.Equal(t, &target, plan.Databases[0].TargetTime)
@@ -348,7 +349,7 @@ func TestNewRecoveryPlanAsks(t *testing.T) {
 
 	t.Run("nothing to restore", func(t *testing.T) {
 		asked := stubDatabaseQuestions(t, true, target)
-		_, err := newRecoveryPlan([]databaseInventory{databaseWithoutBackup()}, false)
+		_, err := newRecoveryPlan([]databaseInventory{databaseWithoutBackup()})
 		require.NoError(t, err)
 		assert.Equal(t, []string{"netbird 1 of 1"}, *asked)
 	})

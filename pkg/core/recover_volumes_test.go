@@ -196,9 +196,15 @@ func TestPlanVolumes(t *testing.T) {
 		return from
 	}
 
-	t.Run("--yes takes the newest", func(t *testing.T) {
+	t.Run("--yes still asks, and the operator takes the newest", func(t *testing.T) {
 		messages, bootstraps, commits := setUpVolumesTest(t, backups...)
-		assert.Empty(t, rebuildWithYes(t, messages))
+		confirmRebuild(t)
+		asked := 0
+		askVolumes = func([]kubernetes.VeleroBackup, int) (int, error) { asked++; return 0, nil }
+		assert.Empty(t, runStopping(t, messages, func() {
+			RecoverCluster(context.Background(), RecoverClusterArgs{Kind: string(recoverKindDisasterRecovery), Yes: true})
+		}))
+		assert.Equal(t, 1, asked)
 		require.Len(t, *bootstraps, 1)
 		assert.Equal(t, []string{"recovery settings"}, *commits, "the plan is saved, without a database too")
 		assert.NotNil(t, (*bootstraps)[0].AfterAppsUp)
@@ -233,7 +239,7 @@ func TestPlanVolumes(t *testing.T) {
 	t.Run("cancelled", func(t *testing.T) {
 		setUpVolumesTest(t, backups...)
 		askVolumes = func([]kubernetes.VeleroBackup, int) (int, error) { return 0, huh.ErrUserAborted }
-		_, err := newVolumeRestore(context.Background(), &recoveryScope{backups: backups}, false)
+		_, err := newVolumeRestore(context.Background(), &recoveryScope{backups: backups})
 		require.ErrorIs(t, err, huh.ErrUserAborted)
 	})
 
@@ -265,6 +271,7 @@ func TestPlanVolumes(t *testing.T) {
 		readClusterFolderFn = func(context.Context) (clusterFolder, error) {
 			return clusterFolder{velero: veleroSettings{readOnly: true}}, nil
 		}
+		askVolumes = func([]kubernetes.VeleroBackup, int) (int, error) { return 0, nil }
 		assert.Empty(t, rebuildWithYes(t, messages), "Velero deletes nothing from a read-only bucket")
 		assert.Len(t, *bootstraps, 1)
 	})

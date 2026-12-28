@@ -102,25 +102,6 @@ func backupCheckLines(secrets *secretsCheck, inventories []databaseInventory, wi
 	return renderRows(rows, "  ", width)
 }
 
-// checksRefusal says why a run with nobody to ask stops at what the checks found, or "".
-func checksRefusal(secrets secretsCheck, inventories []databaseInventory) string {
-	var problems []string
-	if len(secrets.closed) > 0 {
-		problems = append(problems, fmt.Sprintf("%s in kubeaid-config can't be opened with the backed-up keys",
-			pluralize(len(secrets.closed), kindSealedSecret)))
-	}
-	for _, inventory := range inventories {
-		if inventory.Gap {
-			problems = append(problems, inventory.instance+"'s backups miss log files")
-		}
-	}
-	if len(problems) == 0 {
-		return ""
-	}
-	return "With --yes there's nobody to ask, and the backups don't hold everything: " + strings.Join(problems, "; ") +
-		". Nothing was changed. Run recover without --yes to choose what to do."
-}
-
 // askGoOnWithoutSecrets asks whether to rebuild although some SealedSecrets stay closed. Tests replace it.
 var askGoOnWithoutSecrets = func(count int) (bool, error) {
 	goOn := false
@@ -145,8 +126,7 @@ func goOnWithoutSecretsQuestion(count int, goOn *bool) *huh.Select[bool] {
 // checkBackups shows what the checks found, and asks before going on without some SealedSecrets.
 // It returns a refusal when the run must stop. A rebuild that's carried on with was asked before.
 func checkBackups(
-	args RecoverClusterArgs, folder clusterFolder, keyBackups []kubernetes.SealedSecretsKeyBackup,
-	inventories []databaseInventory, carriesOn bool,
+	folder clusterFolder, keyBackups []kubernetes.SealedSecretsKeyBackup, inventories []databaseInventory, carriesOn bool,
 ) (secrets secretsCheck, refusal string) {
 	secrets, err := checkSecrets(folder, keyBackups)
 	if err != nil {
@@ -158,13 +138,6 @@ func checkBackups(
 	}
 	if carriesOn {
 		return secrets, ""
-	}
-	if args.Yes {
-		refusal := checksRefusal(secrets, inventories)
-		if refusal != "" {
-			failure.MarkNotAFailure()
-		}
-		return secrets, refusal
 	}
 	if len(secrets.closed) == 0 {
 		return secrets, ""

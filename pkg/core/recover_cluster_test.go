@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/huh"
 	"github.com/stretchr/testify/assert"
@@ -22,8 +23,9 @@ import (
 )
 
 // setUpRecoverTest is setUpPivotTest for recover: nothing on this machine is looked at, listened
-// to or deleted, and the keys and the bootstrap are stubbed. Returns the stop messages and what
-// the bootstrap was called with. Mutates package state — sequential only.
+// to or deleted, and the keys and the bootstrap are stubbed. The operator is at a terminal, and a
+// test that means a kind passes --kind. Returns the stop messages and what the bootstrap was called
+// with. Mutates package state — sequential only.
 func setUpRecoverTest(t *testing.T, provider string) (*[]string, *[]BootstrapClusterArgs) {
 	t.Helper()
 	messages := setUpPivotTest(t)
@@ -35,6 +37,7 @@ func setUpRecoverTest(t *testing.T, provider string) (*[]string, *[]BootstrapClu
 	origUnfinished, origServers, origFolder := readUnfinishedPlanFn, runningClusterServersFn, readDatabaseInventoryFn
 	origClusterFolder, origConfirm, origTerminal := readClusterFolderFn, askTypedClusterName, stdinIsTerminal
 	origRobot, origEKS := bareMetalCloudFn, oldEKSClusterFn
+	origAskKind, origAnswers := askRecoverKindFn, mainClusterAnswersFn
 	t.Cleanup(func() {
 		globals.CloudProviderName, config.ParsedSecretsConfig, constants.TempDirectory = origProvider, origSecrets, origTemp
 		readSealedSecretsKeyBackupsFn, bootstrapClusterFn, onInterruptFn = origRead, origBootstrap, origInterrupt
@@ -42,8 +45,12 @@ func setUpRecoverTest(t *testing.T, provider string) (*[]string, *[]BootstrapClu
 		readUnfinishedPlanFn, runningClusterServersFn, readDatabaseInventoryFn = origUnfinished, origServers, origFolder
 		readClusterFolderFn, askTypedClusterName, stdinIsTerminal = origClusterFolder, origConfirm, origTerminal
 		bareMetalCloudFn, oldEKSClusterFn = origRobot, origEKS
+		askRecoverKindFn, mainClusterAnswersFn = origAskKind, origAnswers
 	})
 
+	stdinIsTerminal = func() bool { return true }
+	askRecoverKindFn = func([]recoverKindChoice, bool) (recoverKind, error) { t.Fatal("asked what to recover"); return "", nil }
+	mainClusterAnswersFn = func(context.Context) bool { return false }
 	globals.CloudProviderName = provider
 	config.ParsedSecretsConfig = &config.SecretsConfig{}
 	constants.TempDirectory = filepath.Join(t.TempDir(), "absent")
@@ -101,7 +108,7 @@ func TestRecoverClusterStopsWithoutDisasterRecoveryBackups(t *testing.T) {
 			t.Setenv(constants.EnvNameTestAllowLocalRecover, tc.allowLocal)
 
 			report := runStopping(t, messages, func() {
-				RecoverCluster(context.Background(), RecoverClusterArgs{ManagementClusterName: "mgmt-acme"})
+				RecoverCluster(context.Background(), RecoverClusterArgs{ManagementClusterName: "mgmt-acme", Kind: string(recoverKindDisasterRecovery)})
 			})
 
 			assert.Contains(t, report, tc.wantReport)
@@ -119,7 +126,7 @@ func TestRecoverClusterStopsOnAnOldKubeAid(t *testing.T) {
 	}
 
 	report := runStopping(t, messages, func() {
-		RecoverCluster(context.Background(), RecoverClusterArgs{})
+		RecoverCluster(context.Background(), RecoverClusterArgs{Kind: string(recoverKindDisasterRecovery)})
 	})
 
 	assert.Contains(t, report, "KubeAid 40.0.0")
@@ -142,7 +149,7 @@ func TestRecoverClusterStopsWithoutKeyBackups(t *testing.T) {
 			readSealedSecretsKeyBackupsFn = read
 
 			report := runStopping(t, messages, func() {
-				RecoverCluster(context.Background(), RecoverClusterArgs{})
+				RecoverCluster(context.Background(), RecoverClusterArgs{Kind: string(recoverKindDisasterRecovery)})
 			})
 
 			assert.Contains(t, report, "Nothing was changed")
@@ -155,9 +162,10 @@ func TestRecoverClusterStopsWithoutKeyBackups(t *testing.T) {
 func TestRecoverClusterHandsTheKeysToTheBootstrap(t *testing.T) {
 	messages, bootstraps := setUpRecoverTest(t, constants.CloudProviderAWS)
 	withDisasterRecovery("42.0.0")
+	confirmRebuild(t)
 
 	report := runStopping(t, messages, func() {
-		RecoverCluster(context.Background(), RecoverClusterArgs{ManagementClusterName: "mgmt-acme", Yes: true})
+		RecoverCluster(context.Background(), RecoverClusterArgs{ManagementClusterName: "mgmt-acme", Kind: string(recoverKindDisasterRecovery)})
 	})
 
 	assert.Empty(t, report)
@@ -280,19 +288,34 @@ func TestRecoverLeftovers(t *testing.T) {
 		assert.Contains(t, keptLeftoversNote(found, ""), "k3d cluster delete mgmt-acme")
 	})
 
-	t.Run("a stop runs the offer on its way out", func(t *testing.T) {
+	// A run with --yes that stops at a refusal.
+	stopped := func(t *testing.T, terminal bool) (report, folder string, deleted []string) {
+		t.Helper()
 		messages, _ := setUpRecoverTest(t, constants.CloudProviderHetzner)
-		folder := filepath.Join(t.TempDir(), "workspace")
+		folder = filepath.Join(t.TempDir(), "workspace")
 		require.NoError(t, os.MkdirAll(folder, 0o750))
 		constants.TempDirectory = folder
-		removed := []string{}
-		removeAllFn = func(path string) error { removed = append(removed, path); return nil }
+		stdinIsTerminal = func() bool { return terminal }
+		k3dClusterExistsFn = func(context.Context, string) (bool, error) { return true, nil }
+		deleteK3DClusterFn = func(_ context.Context, name string) error { deleted = append(deleted, "k3d "+name); return nil }
+		removeAllFn = func(path string) error { deleted = append(deleted, "folder "+path); return nil }
 
-		runStopping(t, messages, func() {
-			RecoverCluster(context.Background(), RecoverClusterArgs{Yes: true})
+		report = runStopping(t, messages, func() {
+			RecoverCluster(context.Background(), RecoverClusterArgs{Kind: string(recoverKindDisasterRecovery), Yes: true})
 		})
+		return report, folder, deleted
+	}
 
-		assert.Equal(t, []string{folder}, removed)
+	t.Run("a stop runs the offer on its way out, and --yes deletes without asking", func(t *testing.T) {
+		report, folder, deleted := stopped(t, true)
+		assert.Contains(t, report, "disasterRecovery")
+		assert.Equal(t, []string{"k3d mgmt-acme", "folder " + folder}, deleted)
+	})
+
+	t.Run("a stop for want of a terminal keeps the k3d cluster, which the run didn't make", func(t *testing.T) {
+		report, folder, deleted := stopped(t, false)
+		assert.Contains(t, report, "pick and confirm every recovery")
+		assert.Equal(t, []string{"folder " + folder}, deleted)
 	})
 }
 
@@ -326,12 +349,21 @@ func setUpDatabaseRecoverTest(t *testing.T, kubeAidVersion string) (*[]string, *
 	return messages, bootstraps, commits
 }
 
+// confirmRebuild answers a rebuild's questions: every database to its latest point, and the cluster's
+// name typed. A test that offers Velero backups answers that question itself.
+func confirmRebuild(t *testing.T) {
+	t.Helper()
+	stubDatabaseQuestions(t, true, time.Time{})
+	askTypedClusterName = func(string) error { return nil }
+}
+
 // Commit 1 lands before the rebuild, and commit 2 once the apps are up.
 func TestRecoverClusterCommitsAroundTheRebuild(t *testing.T) {
 	messages, bootstraps, commits := setUpDatabaseRecoverTest(t, constants.OldestDatabaseRecoveryKubeAidVersion)
+	confirmRebuild(t)
 
 	report := runStopping(t, messages, func() {
-		RecoverCluster(context.Background(), RecoverClusterArgs{Yes: true})
+		RecoverCluster(context.Background(), RecoverClusterArgs{Kind: string(recoverKindDisasterRecovery)})
 	})
 
 	assert.Empty(t, report)
@@ -344,25 +376,48 @@ func TestRecoverClusterCommitsAroundTheRebuild(t *testing.T) {
 	assert.Equal(t, []string{"recovery settings", "back to normal after the recovery"}, *commits)
 }
 
+// A person must pick and confirm every recovery. Without a terminal, recover stops before it reads or
+// changes anything, whatever the kind and with --yes too.
+func TestRecoverClusterNeedsATerminal(t *testing.T) {
+	kinds := []recoverKind{"", recoverKindDisasterRecovery, recoverKindRestoreInPlace, recoverKindControlPlane, recoverKindDrill}
+	for _, kind := range kinds {
+		for _, yes := range []bool{false, true} {
+			name := "--kind " + string(kind)
+			if kind == "" {
+				name = "no --kind"
+			}
+			if yes {
+				name += " --yes"
+			}
+			t.Run(name, func(t *testing.T) {
+				messages, bootstraps, commits := setUpDatabaseRecoverTest(t, constants.OldestDatabaseRecoveryKubeAidVersion)
+				useLockBucket(t).afterWrite = func() { t.Fatal("wrote the recovery lock") }
+				stdinIsTerminal = func() bool { return false }
+				readSealedSecretsKeyBackupsFn = func(context.Context) ([]kubernetes.SealedSecretsKeyBackup, error) {
+					t.Fatal("read the key backups")
+					return nil, nil
+				}
+
+				report := runStopping(t, messages, func() {
+					RecoverCluster(context.Background(), RecoverClusterArgs{Kind: string(kind), Yes: yes})
+				})
+
+				assert.Contains(t, report, "A person must pick and confirm every recovery")
+				assert.Contains(t, report, "Nothing was changed")
+				assert.Empty(t, *commits)
+				assert.Empty(t, *bootstraps)
+			})
+		}
+	}
+}
+
 func TestRecoverClusterStopsBeforeAnyChange(t *testing.T) {
-	t.Run("no terminal to ask on", func(t *testing.T) {
-		messages, bootstraps, commits := setUpDatabaseRecoverTest(t, constants.OldestDatabaseRecoveryKubeAidVersion)
-		stdinIsTerminal = func() bool { return false }
-
-		report := runStopping(t, messages, func() {
-			RecoverCluster(context.Background(), RecoverClusterArgs{})
-		})
-
-		assert.Contains(t, report, "--yes")
-		assert.Empty(t, *commits)
-		assert.Empty(t, *bootstraps)
-	})
-
 	t.Run("KubeAid can't restore a database", func(t *testing.T) {
 		messages, bootstraps, commits := setUpDatabaseRecoverTest(t, "42.0.0")
+		confirmRebuild(t)
 
 		report := runStopping(t, messages, func() {
-			RecoverCluster(context.Background(), RecoverClusterArgs{Yes: true})
+			RecoverCluster(context.Background(), RecoverClusterArgs{Kind: string(recoverKindDisasterRecovery)})
 		})
 
 		assert.Contains(t, report, "KubeAid "+constants.OldestDatabaseRecoveryKubeAidVersion+" or newer")
@@ -407,11 +462,23 @@ func TestRecoverClusterConfirmsWithoutDatabaseBackups(t *testing.T) {
 		assert.Empty(t, *bootstraps)
 	})
 
+	t.Run("--yes still asks for it", func(t *testing.T) {
+		messages, bootstraps := setUp(t)
+		asked := ""
+		askTypedClusterName = func(name string) error { asked = name; return nil }
+
+		assert.Empty(t, runStopping(t, messages, func() {
+			RecoverCluster(context.Background(), RecoverClusterArgs{Kind: string(recoverKindDisasterRecovery), Yes: true})
+		}))
+		assert.Equal(t, config.ParsedGeneralConfig.Cluster.Name, asked)
+		assert.Len(t, *bootstraps, 1)
+	})
+
 	t.Run("no terminal", func(t *testing.T) {
 		messages, bootstraps := setUp(t)
 		stdinIsTerminal = func() bool { return false }
 
-		assert.Contains(t, run(t, messages), "--yes")
+		assert.Contains(t, run(t, messages), "Nothing was changed. Run recover in a terminal.")
 		assert.Empty(t, *bootstraps)
 	})
 

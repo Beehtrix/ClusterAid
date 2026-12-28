@@ -127,7 +127,7 @@ func utcLabel(t time.Time) string {
 	return t.UTC().Format("2006-01-02 15:04:05") + " UTC"
 }
 
-// defaultRestore is what --yes and "all to the latest" pick: the latest point when there's a backup, else empty.
+// defaultRestore is what "all to the latest" picks: the latest point when there's a backup, else empty.
 func defaultRestore(inventory databaseInventory) databaseRestore {
 	restore := newDatabaseRestore(inventory, restoreEmpty)
 	if inventory.Restorable() {
@@ -434,18 +434,17 @@ func typedClusterNameInput(clusterName, title string) *huh.Input {
 		})
 }
 
-// newRecoveryPlan builds the plan from each database's inventory: by asking, or with --yes,
-// with the default for each.
-func newRecoveryPlan(inventories []databaseInventory, yes bool) (recoveryPlan, error) {
+// newRecoveryPlan builds the plan from each database's inventory, by asking.
+func newRecoveryPlan(inventories []databaseInventory) (recoveryPlan, error) {
 	plan := recoveryPlan{
 		Cluster: config.ParsedGeneralConfig.Cluster.Name,
 		Kind:    string(recoverKindDisasterRecovery),
 		Created: time.Now().UTC().Truncate(time.Second),
 	}
 
-	useDefaults := yes
+	useDefaults := false
 	// With a gap, the latest point misses what was written after it, so each database is asked about.
-	if !yes && !anyGap(inventories) && slices.ContainsFunc(inventories, databaseInventory.Restorable) {
+	if !anyGap(inventories) && slices.ContainsFunc(inventories, databaseInventory.Restorable) {
 		var err error
 		if useDefaults, err = askAllToLatest(inventories); err != nil {
 			return recoveryPlan{}, err

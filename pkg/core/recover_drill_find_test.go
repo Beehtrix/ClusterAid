@@ -69,7 +69,7 @@ func TestDrillRestoresAnAppsPostgres(t *testing.T) {
 		return &config.S3Credentials{AccessKeyID: "reads-" + bucket, SecretAccessKey: "x"}, nil
 	}
 
-	require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{yes: true}) }))
+	require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{}) }))
 	assert.Equal(t, []string{"keycloak", "crm"}, restoredNames(*plan))
 	assert.Equal(t, []string{testBackupsBucket, "acme-backups"}, asked, "each bucket has its own keys")
 	assert.Equal(t, "reads-acme-backups", plan.keys[crmBucket].AccessKeyID)
@@ -87,7 +87,7 @@ func TestDrillOfAClusterWithOnlyAppDatabases(t *testing.T) {
 		return nil, nil
 	}
 
-	require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{yes: true}) }))
+	require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{}) }))
 	assert.Equal(t, []string{"crm"}, restoredNames(*plan))
 }
 
@@ -109,7 +109,7 @@ func TestDrillAsksForTheKeysOfAnAppsBucket(t *testing.T) {
 		denied()
 		askBucketKeys = func(string, string) (*config.S3Credentials, error) { return nil, nil }
 
-		require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{yes: true}) }))
+		require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{}) }))
 		assert.Equal(t, []string{"keycloak"}, restoredNames(*plan))
 		assert.Equal(t, "orders (MariaDB: planned), crm (Postgres: its backups can't be read)", notListedNames(plan.notTested))
 	})
@@ -126,7 +126,7 @@ func TestDrillAsksForTheKeysOfAnAppsBucket(t *testing.T) {
 			return &config.S3Credentials{AccessKeyID: "read-only-id"}, nil
 		}
 
-		require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{yes: true}) }))
+		require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{}) }))
 		assert.Equal(t, []string{"keycloak", "crm"}, restoredNames(*plan))
 		assert.Equal(t, "typed", plan.keys[crmBucket].AccessKeyID)
 		assert.Contains(t, strings.Join(drillPlanLines(*plan), "\n"), "your keys for acme-backups")
@@ -139,7 +139,7 @@ func TestDrillWithoutTheAppsCharts(t *testing.T) {
 	plan := addDrillCRM(t)
 	readClusterFolderFn = func(context.Context) (clusterFolder, error) { return clusterFolder{}, errors.New("no key") }
 
-	require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{yes: true}) }))
+	require.Empty(t, runStopping(t, messages, func() { runDrill(t.Context(), drillArgs{}) }))
 	assert.Equal(t, []string{"keycloak"}, restoredNames(*plan))
 }
 

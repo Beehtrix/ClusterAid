@@ -158,7 +158,7 @@ func TestScreensWithAGap(t *testing.T) {
 
 	useRecoveryConfig(t, "42.1.0")
 	asked := stubDatabaseQuestions(t, true, now)
-	_, err := newRecoveryPlan([]databaseInventory{inventory}, false)
+	_, err := newRecoveryPlan([]databaseInventory{inventory})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"keycloak 1 of 1"}, *asked, "never all to the latest")
 }
