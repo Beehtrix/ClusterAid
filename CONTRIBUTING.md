@@ -8,10 +8,11 @@ issue; [report it privately](SECURITY.md).
 
 ## Ways to help
 
-- Report a bug, with the command you ran and the part of the log that shows the error. Take secrets out first.
+- [Report a bug](https://github.com/Obmondo/clusteraid/issues/new?template=bug_report.yml), with the command you ran
+  and the part of the log that shows the error. Take secrets out first.
 - Fix the docs. A small fix can go straight to a pull request.
-- Take an [open issue](https://github.com/Obmondo/clusteraid/issues), or something from the
-  [roadmap](ROADMAP.md).
+- Take a [good first issue](https://github.com/Obmondo/clusteraid/labels/good%20first%20issue), any other
+  [open issue](https://github.com/Obmondo/clusteraid/issues), or something from the [roadmap](ROADMAP.md).
 
 For a new feature or a large change, open an issue first so the approach is agreed before you write the code.
 
@@ -41,14 +42,22 @@ For a new feature or a large change, open an issue first so the approach is agre
    make test
    ```
 
-   `make test` takes several minutes, most of them in the prompt tests. While you work,
-   `go test ./pkg/<package>/...` is quicker.
+   `make test` takes several minutes, most of them in the prompt tests. The first run takes longer, because it also
+   downloads about 630 MB of Go modules. While you work, `go test ./pkg/<package>/...` is quicker.
 
    If you changed a config struct, a command or a flag, also run `make run-generators` and commit what it
    changes.
 
-5. Commit, push and open the pull request. Say what was wrong or missing and how you tested the change, and
-   link the issue.
+5. Commit with a sign-off, push, and open the pull request against `main`:
+
+   ```sh
+   git add <files>
+   git commit -s -m "fix(<area>): <what you fixed>"
+   git push -u origin fix/short-description
+   ```
+
+   If it isn't a fix, use another type, such as `docs` or `feat`: see [Commit messages](#commit-messages). In the pull
+   request, say what was wrong or missing and how you tested the change, and link the issue.
 
 ## Code
 
@@ -56,7 +65,7 @@ For a new feature or a large change, open an issue first so the approach is agre
 - Add tests for new code. Some packages have a minimum coverage in [`testcoverage.yaml`](testcoverage.yaml);
   `make check-coverage` checks it. Don't lower one.
 - Start a new Go file with the license header the others have. The
-  [pre-commit hooks](docs/development/DEVELOPMENT.md#setup) add it.
+  [pre-commit hooks](docs/development/DEVELOPMENT.md#commit-hooks) add it.
 - Keep a pull request to one change. Put unrelated cleanup in another.
 
 ## Commit messages
@@ -89,3 +98,6 @@ breaks existing users, as in `feat(bootstrap)!:`. See [the release process](docs
 
 A maintainer reviews and merges the pull request. [MAINTAINERS.md](MAINTAINERS.md) lists who looks after which
 part, and [GOVERNANCE.md](GOVERNANCE.md) says how decisions are made.
+
+Stuck? Ask in `#kubeaid` on the [CNCF Slack](https://cloud-native.slack.com/archives/C0BLNEHJY8K), after getting an
+invite at [slack.cncf.io](https://slack.cncf.io/).
