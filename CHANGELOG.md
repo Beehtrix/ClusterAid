@@ -1,4 +1,157 @@
 - - -
+## v0.36.0-rc.1 - 2026-12-28
+#### Features
+- (**aws**) give EKS the Kubernetes versions EKS has in the region - (bcb8d9c) - Shubh Gaur
+- (**bootstrap**) back up Keycloak's and NetBird's databases and the sealed-secrets keys - (8f2e0f4) - Ashish Jaiswal
+- (**bootstrap**) end with where to remove the clusteraid GitHub App - (2c9a688) - Shivam
+- (**config**) cap Hetzner at CAPH's versions; CAPA and CAPZ follow Cluster API - (2e27f80) - Shubh Gaur
+- (**config**) use the KubeAid release clusteraid is built against, and refuse a newer one - (d980a30) - Shubh Gaur
+- (**config**) one built-in file for what the K8s version depends on - (dc8165a) - Shubh Gaur
+- (**config**) save but don't offer reports for config mistakes - (bbcc32d) - Shivam
+- (**config**) ask for the backup buckets in config generate - (01ae963) - Ashish Jaiswal
+- (**config**) fetch general.yaml from kubeaid-config when this machine has none - (e88fe31) - Ashish Jaiswal
+- (**config**) add the sealed-secrets bucket's endpoint, region and keys - (77084f9) - Ashish Jaiswal
+- (**config**) offer to bootstrap right after config generate, reusing the GitHub login - (3eb9155) - Shivam
+- (**failure**) report crashes and keep the bootstrap token out - (c5252be) - Shivam
+- (**failure**) offer to send the report when a run fails - (d7fdf8c) - Shivam
+- (**failure**) send the report to webtee - (17e7d63) - Shivam
+- (**failure**) build the report from the run's errors - (723aa9a) - Shivam
+- (**failure**) leave secrets and the home dir out of reports - (f918d2b) - Shivam
+- (**failure**) add the webtee failure report proto and client - (1c7c207) - Shivam
+- (**failure**) let a failed run clean up before it exits - (6de160e) - Ashish Jaiswal
+- (**github**) keep the GitHub login in memory only, and show the login code on its own line - (575ae35) - Shivam
+- (**kubernetes**) log why an Argo CD sync or Cluster API wait failed - (50a8495) - Shivam
+- (**logger**) keep the run's errors for the failure report - (b0dd9f1) - Shivam
+- (**progress**) track the step a failed run was on - (a79e0b4) - Shivam
+- (**prompt**) show each K8s version's risk, and don't offer a .0 - (a6818d3) - Ashish Jaiswal
+- (**prompt**) offer the K8s versions each provider can install - (657b5f3) - Shubh Gaur
+- (**prompt**) show what each config generate step took under its header - (075f951) - Shivam
+- (**recover**) bring back a control plane whose etcd lost its quorum - (10eb747) - Ashish Jaiswal
+- (**recover**) load MariaDB from its newest dump in a rebuild - (2b80d13) - Ashish Jaiswal
+- (**recover**) load MongoDB, OpenSearch and Postgres dumps in a rebuild - (ae2444c) - Ashish Jaiswal
+- (**recover**) start the apps in a drill, under their own DNS zone - (0e104cd) - Ashish Jaiswal
+- (**recover**) drill every app's Postgres - (f2d74bb) - Ashish Jaiswal
+- (**recover**) pick the Velero backup, and restore file copies - (7251145) - Ashish Jaiswal
+- (**recover**) rebuild bare metal and EKS clusters - (a94d35c) - Ashish Jaiswal
+- (**recover**) let only one run recover a cluster at a time - (164b7cb) - Ashish Jaiswal
+- (**recover**) restore any app's Postgres on a running cluster - (fa32a59) - Ashish Jaiswal
+- (**recover**) restore every app's Postgres in a rebuild - (b3e6997) - Ashish Jaiswal
+- (**recover**) check the network and storage before restoring - (0ae8a14) - Ashish Jaiswal
+- (**recover**) end with a report of what came back - (1364c2c) - Ashish Jaiswal
+- (**recover**) ask what to do when a database restore fails - (7bba226) - Ashish Jaiswal
+- (**recover**) check the backups before a recovery starts - (bb40809) - Ashish Jaiswal
+- (**recover**) ask which cluster to recover, in plainer words - (758ef50) - Ashish Jaiswal
+- (**recover**) refuse a rebuild while the old Hetzner servers run - (a7953bb) - Ashish Jaiswal
+- (**recover**) show and confirm the whole cluster before a rebuild - (74fa4a9) - Ashish Jaiswal
+- (**recover**) test the backups in a throwaway copy of the cluster - (b8d7e83) - Ashish Jaiswal
+- (**recover**) restore databases of a running cluster - (d5f31ec) - Ashish Jaiswal
+- (**recover**) pick restore points from a list of backups - (6df3c58) - Ashish Jaiswal
+- (**recover**) pick how each database comes back, and commit the plan around the rebuild - (02094f5) - Ashish Jaiswal
+- (**recover**) read the sealed-secrets keys into memory and wire up the new steps - (b72dd24) - Ashish Jaiswal
+- (**recover**) offer to delete what a recover leaves on this machine - (06eb291) - Ashish Jaiswal
+- (**recover**) refuse KubeAid releases older than the oldest supported one - (1104bb3) - Ashish Jaiswal
+- check the SSH host keys of the cluster's servers - (c2d37e1) - Ashish Jaiswal
+- turn on the CNPG backup alerts and let Prometheus read the database namespaces - (c8a4e06) - Ashish Jaiswal
+#### Bug Fixes
+- (**argo**) put the kubeaid-agent role in git on recover too, and test it against the CLI's role - (694f78d) - Shubh Gaur
+- (**argo**) seal only the kubeaid-agent token, and let Sealed Secrets own it - (930f8ef) - Shubh Gaur
+- (**argo**) reuse the kubeaid-agent token only if this ArgoCD issued it - (916b3a3) - Shubh Gaur
+- (**argo**) persist kubeaid-agent project role and token in kubeaid-config - (1f3b518) - Shubh Gaur
+- (**argocd**) keep the kubeaid AppProject only in KubeAid's chart - (daa3472) - Ashish Jaiswal
+- (**argocd**) wait for argocd-server once, with BYOH's longer timeout - (04ad76f) - Shivam
+- (**argocd**) bound the ArgoCD waits, wait for argocd-server before a client, and check Sealed Secrets keys by name - (706c727) - Shivam
+- (**azure**) give AKS the Kubernetes versions AKS has in the region - (159a379) - Shubh Gaur
+- (**bootstrap**) give KubeOne sync its own PR branch, and retake a failed Velero init backup - (fadf338) - Shivam
+- (**bootstrap**) after Bootstrap now, the rerun advice names cluster bootstrap with this config - (9c1f8e2) - Shivam
+- (**bootstrap**) tell org members only an owner can open the app's settings, and note token expiry is on - (64b8de9) - Shivam
+- (**bootstrap**) rerun over what a stopped run left: the Velero backup, an unfinished clone, its PR branch - (3ef2713) - Shivam
+- (**ci**) fail the K8s data refresh on stale data, and show its notes - (226344e) - Shubh Gaur
+- (**config**) count an unknown control-plane machineType as a config mistake - (f09bb12) - Shivam
+- (**config**) review fixes for k0s, AKS, BYOH, K3s and resumed configs - (251d7a5) - Shubh Gaur
+- (**config**) keep yaml's quoted values out of the log, and count an unknown VM type or unusable k8sVersion as a config mistake - (3132eb6) - Shivam
+- (**config**) preselect Bootstrap now only on Local, and name cluster bootstrap in its rerun advice - (35670ee) - Shivam
+- (**core**) check the cluster's own KubeAid on upgrade too, and say what to do - (e3e0a74) - Shubh Gaur
+- (**deps**) update helm to 4.3.0 - (1b023ee) - Ashish Jaiswal
+- (**failure**) no report for Ctrl+C at any question, or for keeping a commit or k3d cluster - (0468248) - Ashish Jaiswal
+- (**failure**) redact a secret that ends a base64 value of any length - (4798e85) - Ashish Jaiswal
+- (**failure**) no report for Ctrl+C at the sync question, a declined k3d delete, or a command with nothing to do, and keep 130 when a cancelled run's cleanup fails - (71fe791) - Shivam
+- (**failure**) redact escaped JSON, cut or wrapped base64, terminal escape codes, and secrets read or typed in during a run - (ba57a99) - Shivam
+- (**failure**) save the report before main's cleanup steps, exit at once from a nested Exit, and skip the report when the user declines or cancels - (16018c0) - Shivam
+- (**failure**) offer a report for unreadable config files, say what stays in, lock the step name - (19853f8) - Shivam
+- (**failure**) report crashes in kubeaid-core too - (f6c1e0f) - Shivam
+- (**failure**) leave out secrets inside base64 values and short secrets.yaml values - (db4f72e) - Shivam
+- (**failure**) get the last fatal errors into the report - (0431112) - Shivam
+- (**git**) don't undo others' changes with --skip-pr-workflow - (a1aded6) - Ashish Jaiswal
+- (**git**) update a PR branch with a normal push, on top of its old tip, and ask before replacing someone else's commit - (6194070) - Shivam
+- (**git**) replace a PR branch only at the commit this clone pushed, under a lease, and keep branch names valid - (ff88c3d) - Shivam
+- (**git**) replace a PR branch only over clusteraid's own commits, merge only the pushed commit, and push an empty repo's first commit before using it - (4b5ac5a) - Shivam
+- (**git**) name PR branches after the cluster's folder, and redo only a clone that's unfinished - (9af5e2c) - Shivam
+- (**github**) wait for the pushed head before reading the pull request's merge state - (380d7f7) - Shivam
+- (**github**) merge only once GitHub shows the pushed commit - (af56335) - Shivam
+- (**github**) drop the old token file cleanup, now that user tokens expire - (96b3d7e) - Shivam
+- (**helm**) never take over a release a live run on this machine is working on - (27c44fe) - Shivam
+- (**helm**) take over a pending release only when its run has stopped or Helm's timeout has passed - (9878ab7) - Shivam
+- (**helm**) don't crash the failure report on a release with CRDs - (81b3a5f) - Ashish Jaiswal
+- (**helm**) take over a release a stopped run left pending, instead of failing every rerun - (14de94f) - Shivam
+- (**k3d**) ask before deleting a cluster whose load balancer is missing - (7d3c831) - Shivam
+- (**k3d**) delete only the cluster's own unshared registry, and say what k3d cluster delete removes - (247a3bc) - Shivam
+- (**k3d**) start a stopped cluster, redo an unfinished create, and delete the cluster's registry - (f3cdff3) - Shivam
+- (**k3d,argocd**) count a cluster missing its named load balancer as unfinished, and wait for a Running argocd-server - (dd105e5) - Shivam
+- (**netbird**) write values for the netbird chart 2.x - (879dcce) - Ashish Jaiswal
+- (**prompt**) show every option in lists with a preselected answer - (b1ec02e) - Ashish Jaiswal
+- (**prompt**) retry AKS's credentials, keep a patch only where it installs, and resume old runs - (f75a62d) - Shubh Gaur
+- (**prompt**) ask the provider's questions before the versions, and don't default near end of life - (bad4cf5) - Shubh Gaur
+- (**prompt**) offer BYOH only versions Platform9 has a bundle for, and give every reason - (0119a19) - Shubh Gaur
+- (**prompt**) ask Bootstrap now from one closing screen, only on a terminal, preselected only for local-k3d - (43e1ff0) - Shivam
+- (**prompt**) show Lockdown only where it was asked, and tidy the step rows - (3436ea4) - Shivam
+- (**recover**) add the kubeaid-agent role without re-rendering ArgoCD files - (0816c8f) - Ashish Jaiswal
+- (**recover**) edit the Cilium values with yqEdit, and check the AMI IDs - (42db738) - Ashish Jaiswal, *KuroganeWorks*
+- (**recover**) restore only the disks from Velero, and wait for them - (327b144) - Ashish Jaiswal
+- (**recover**) say what it waits for, and check the values files first - (3cdce6d) - Ashish Jaiswal
+- (**recover**) say what recover is reading, and why a cluster isn't reached - (87bd058) - Ashish Jaiswal
+- (**sealed-secrets**) read the certificate while its request is open - (7d46b62) - Ashish Jaiswal
+- (**sealed-secrets**) wait for the controller's certificate - (0a4ce93) - Ashish Jaiswal
+- (**setup**) use mikefarah yq --inplace flag in core config - (a2bb673) - Ukag
+- (**ui**) show the full URL of every link, so a terminal without hyperlinks still shows where it goes - (dec6463) - Shivam
+- (**upgrade**) use mikefarah yq --inplace flag for Azure - (4dac5ee) - Ukag
+- (**upgrade**) use mikefarah yq --inplace flag - (7b0093a) - Ukag
+- (**upgrade**) check the provider can install the version it moves to - (13a3e55) - Shubh Gaur
+#### Documentation
+- (**config**) regenerate the config reference and templates for the sealed-secrets bucket fields - (bbc485c) - Ashish Jaiswal
+- (**kubernetes**) say which failure details the terminal shows - (d7dda0d) - Shivam
+- (**recover**) add a step-by-step guide for a full rebuild - (604787f) - Ashish Jaiswal
+- (**recover**) say what's built, and that MariaDB can follow - (2985cb0) - Ashish Jaiswal
+- (**recover**) diagram numbered by section, with 6b and bootstrap's order - (79d9004) - Ashish Jaiswal
+- (**recover**) fixed bucket keys on AWS, each scoped to its bucket - (dc2b74f) - Ashish Jaiswal
+- (**recover**) provider table, new-machine access, drill and CNPG gaps - (1f950d0) - Ashish Jaiswal
+- (**recover**) safe old-node check, bootstrap's app order, no leftovers - (dc5920a) - Ashish Jaiswal
+- (**recover**) ClusterAid names, drill safeguards, KubeAid version check - (3b23c33) - Ashish Jaiswal
+- (**recover**) design for cluster recover on every provider - (38e0190) - Ashish Jaiswal
+- (**specs**) show each K8s version's risk, and don't offer a .0 - (cf176cd) - Ashish Jaiswal
+- (**specs**) design for Kubernetes version rows per provider - (82af726) - Shubh Gaur
+- update failure reports for the review fixes, and rename the env var to CLUSTERAID_NO_FAILURE_REPORT - (6a60bc5) - Shivam
+- update failure reports for the review fixes - (896f525) - Shivam
+- document failure reports - (2e56f7e) - Shivam
+#### Tests
+- (**aws**) expect success updating AMI IDs in existing file - (426d86e) - Ukag
+- (**e2e**) walk the Backups step in the Hetzner prompt flows - (51bb087) - Ashish Jaiswal
+- (**e2e**) walk the Backups step in the Hetzner prompt flows - (8ebcc38) - Ashish Jaiswal
+- (**e2e**) add a RustFS S3 store to the local e2e setup - (7b9a8d4) - Ashish Jaiswal
+- (**k3d**) test when a cluster counts as unfinished, from the nodes alone - (0322689) - Shivam
+#### Build system
+- require google.golang.org/protobuf directly, for the report client - (a588976) - Shivam
+#### Continuous Integration
+- (**release**) tidy the GitHub release notes - (953631a) - Ashish Jaiswal
+- bump softprops/action-gh-release - (8f340c9) - dependabot[bot]
+- bump the github-actions group with 8 updates - (bb1751e) - dependabot[bot]
+#### Refactoring
+- (**argocd**) log why an App didn't sync from a wrapper, leaving syncArgoCDApp as it is on main - (2c3b322) - Shivam
+- (**recover**) read the S3 and Azure key backups through one shared type - (44f309a) - Ashish Jaiswal
+#### Miscellaneous Chores
+- build against KubeAid 42.2.0 - (ffd4cc7) - Ashish Jaiswal
+
+- - -
+
 ## v0.35.0 - 2026-12-22
 #### Features
 - (**baremetal,byoh**) run the same kernel check on every host - (1648103) - Shivam
