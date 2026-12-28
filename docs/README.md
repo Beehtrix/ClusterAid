@@ -24,12 +24,16 @@ The documentation is grouped by what you are trying to do.
 - [Add a bare-metal worker](operations/add-bare-metal-worker.md), and the [manual git-only flow](operations/add-bare-metal-worker-manual.md)
 - [Upgrade a bare-metal cluster](operations/upgrade-bare-metal.md)
 - [Backup status](operations/backup-status.md)
+- [Rebuild a cluster from its backups](operations/rebuild-a-cluster.md): step by step, when the whole cluster is gone
+- [Recovery drill](operations/recovery-drill.md): restore the databases into a throwaway copy, to prove the backups work
+- [Recover the control plane](operations/recover-control-plane.md): bring etcd back from a snapshot when it lost its quorum
 - [Recover from an unfinished clusterctl move](operations/clusterctl-move-recovery.md): when `cluster bootstrap` or `cluster delete main` stops after a move failed partway
 
 ## Reference
 
 - [Configuration reference](reference/config-reference.md): every key of `general.yaml` and `secrets.yaml`, generated from the code
 - [Kubernetes version support](reference/kubernetes-version-support.md)
+- [Failure reports](reference/failure-reports.md): what clusteraid saves and offers to send when a run fails
 
 ## Architecture
 

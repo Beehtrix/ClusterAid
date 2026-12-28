@@ -250,11 +250,11 @@ func confirmBYOHSync(ctx context.Context, bar *progress.Bar, currentVersion stri
 				Value(&proceed),
 		),
 	).Run()
-	assert.AssertErrNil(ctx, err,
+	assert.AssertAsked(ctx, err,
 		"Couldn't ask for sync confirmation (no TTY?). Pass --yes to run 'cluster sync' unattended",
 	)
 
-	assert.Assert(ctx, proceed,
+	assert.AssertConsent(ctx, proceed,
 		"Sync declined - nothing was pushed or applied. Rerun when ready, or pass --yes to skip this prompt",
 	)
 }
@@ -274,7 +274,7 @@ func pushBYOHCapiClusterValues(ctx context.Context, skipPRWorkflow bool) {
 	defaultBranchName := git.GetDefaultBranchName(ctx, gitAuthMethod, repo)
 	targetBranchName := defaultBranchName
 	if !skipPRWorkflow {
-		targetBranchName = fmt.Sprintf("kubeaid-%s-%d", config.ParsedGeneralConfig.Cluster.Name, time.Now().Unix())
+		targetBranchName = git.PRBranch(config.ParsedGeneralConfig.Forks.KubeaidConfigFork.Directory, "sync")
 		git.CreateAndCheckoutToBranch(ctx, repo, targetBranchName, workTree, gitAuthMethod)
 	}
 

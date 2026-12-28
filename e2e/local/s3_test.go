@@ -38,6 +38,8 @@ func TestLocalS3Store(t *testing.T) {
 		}
 	}
 
+	t.Run("recovery lock", testS3StoreLock)
+
 	prefix := "s3-store-test-" + time.Now().UTC().Format("20060102T150405.000000000")
 	keys := []string{prefix + "/top.txt", prefix + "/nested/deeper.txt"}
 	t.Cleanup(func() {

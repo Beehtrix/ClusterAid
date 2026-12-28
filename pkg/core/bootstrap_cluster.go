@@ -37,11 +37,48 @@ type BootstrapClusterArgs struct {
 	*CreateDevEnvArgs
 	SkipClusterctlMove bool
 
-	// A recovery's own steps. BeforeAppSync restores what must be back before any app starts,
-	// such as the volumes. AfterAppsUp runs once the apps serve again, while the cluster's API
+	// A recovery's own steps. BeforeAppSync gets the network and storage ready, and restores
+	// what must be back before any app starts, such as the volumes. AfterAppsUp runs once the apps serve again, while the cluster's API
 	// is still reachable from this machine.
 	BeforeAppSync func(ctx context.Context, clusterClient client.Client)
 	AfterAppsUp   func(ctx context.Context)
+	// AfterAppSync runs once every app has synced, before the first backups.
+	AfterAppSync func(ctx context.Context, clusterClient client.Client)
+	// AppSteps are apps that need something before or after their sync. They come after the ordered
+	// ones that everything else needs.
+	AppSteps func(clusterClient client.Client) []kubernetes.AppSyncStep
+	// WaitForDatabase waits for the database an app starts on, once the app has synced. It reports
+	// false when the operator goes on without that database.
+	WaitForDatabase func(ctx context.Context, clusterClient client.Client, instance string) (back bool, err error)
+	// ShowResult replaces the closing screen of a bootstrap.
+	ShowResult func(ctx context.Context, keycloakAdminPassword string)
+}
+
+// databaseWaits runs WaitForDatabase before an app's after-sync hook, and remembers the databases
+// the operator goes on without.
+type databaseWaits struct {
+	wait    func(ctx context.Context, clusterClient client.Client, instance string) (back bool, err error)
+	missing []string
+}
+
+// before returns hook with the wait in front. Without its database, the app can't do what hook waits for.
+func (w *databaseWaits) before(
+	hook func(context.Context) error, clusterClient client.Client, instance string,
+) func(context.Context) error {
+	if w.wait == nil {
+		return hook
+	}
+	return func(ctx context.Context) error {
+		back, err := w.wait(ctx, clusterClient, instance)
+		if err != nil {
+			return err
+		}
+		if !back {
+			w.missing = append(w.missing, instance)
+			return nil
+		}
+		return hook(ctx)
+	}
 }
 
 func BootstrapCluster(ctx context.Context, args BootstrapClusterArgs) {
@@ -125,7 +162,7 @@ func BootstrapCluster(ctx context.Context, args BootstrapClusterArgs) {
 	}
 
 	if args.BeforeAppSync != nil {
-		bar.Describe("Restoring the volumes")
+		bar.Describe("Getting ready to restore")
 		args.BeforeAppSync(ctx, mainClusterClient)
 	}
 
@@ -147,6 +184,7 @@ func BootstrapCluster(ctx context.Context, args BootstrapClusterArgs) {
 	// cert was issued. orderedApps makes that sequence explicit instead
 	// of leaning on the alphabetical order ArgoCD's List returns.
 	bar.Describe("Syncing ArgoCD applications")
+	databases := &databaseWaits{wait: args.WaitForDatabase}
 	var orderedApps []kubernetes.AppSyncStep
 	if config.VPNClusterEnabled() && globals.CloudProviderName == constants.CloudProviderHetzner {
 		// ccm-hcloud manages LoadBalancers for HCloud nodes and must be up before
@@ -189,27 +227,23 @@ func BootstrapCluster(ctx context.Context, args BootstrapClusterArgs) {
 		if config.ManagedKeycloakEnabled() {
 			orderedApps = append(orderedApps, kubernetes.AppSyncStep{
 				Name:      constants.ArgoCDAppKeycloakx,
-				AfterSync: keycloakxAfterSync(mainClusterClient),
+				AfterSync: databases.before(keycloakxAfterSync(mainClusterClient), mainClusterClient, constants.PostgresInstanceKeycloak),
 			})
 		}
 		orderedApps = append(orderedApps, kubernetes.AppSyncStep{
 			Name:      constants.ArgoCDAppNetbird,
-			AfterSync: netbirdAfterSync(mainClusterClient),
+			AfterSync: databases.before(netbirdAfterSync(mainClusterClient), mainClusterClient, constants.PostgresInstanceNetBird),
 		})
+	}
+	if args.AppSteps != nil {
+		orderedApps = append(orderedApps, args.AppSteps(mainClusterClient)...)
 	}
 	err = kubernetes.SyncAllArgoCDApps(ctx, args.SkipMonitoringSetup, orderedApps)
 	assert.AssertErrNil(ctx, err, "Failed syncing all ArgoCD apps")
-
-	if backups := initialBackups(); len(backups) > 0 {
-		bar.Describe("Creating initial backups")
-		for _, backup := range backups {
-			release := bar.InProgress("Starting the first " + backup.description)
-			err := backup.take(ctx, mainClusterClient)
-			release()
-			assert.AssertErrNil(ctx, err, "Failed starting the first "+backup.description)
-			bar.Substep("Started the first " + backup.description)
-		}
+	if args.AfterAppSync != nil {
+		args.AfterAppSync(ctx, mainClusterClient)
 	}
+	takeInitialBackups(ctx, mainClusterClient, databases.missing)
 
 	// Read the Keycloak admin password while kube-apiserver is still
 	// publicly reachable. After the disable step below, the kubeconfig's
@@ -229,11 +263,13 @@ func BootstrapCluster(ctx context.Context, args BootstrapClusterArgs) {
 	// surface on first user login — long after clusteraid has exited
 	// and DisableControlPlaneLBPublicInterface has cut off the easy
 	// debug path. No-op on non-VPN clusters.
-	assert.AssertErrNil(
-		ctx,
-		verifyVPNClusterEndpoints(ctx),
-		"VPN cluster endpoint verification failed",
-	)
+	if len(databases.missing) == 0 {
+		assert.AssertErrNil(
+			ctx,
+			verifyVPNClusterEndpoints(ctx),
+			"VPN cluster endpoint verification failed",
+		)
+	}
 
 	if args.AfterAppsUp != nil {
 		bar.Describe("Putting kubeaid-config back to normal")
@@ -242,6 +278,11 @@ func BootstrapCluster(ctx context.Context, args BootstrapClusterArgs) {
 
 	// Interactive prompts below need clean stdout.
 	bar.Finish()
+
+	// What follows needs Keycloak and NetBird, and ends with the API reachable only over NetBird.
+	if len(databases.missing) > 0 {
+		return
+	}
 
 	// NetBird API-key gate — see netbird.AwaitOperatorToken. When the operator
 	// defers, skip lockdown + the LB disable: without a mesh key they'd have
@@ -280,6 +321,10 @@ func BootstrapCluster(ctx context.Context, args BootstrapClusterArgs) {
 	// assert.AssertErrNil bail-out short-circuits before this call,
 	// so the "Bootstrap complete in …" header never lies about a
 	// run that didn't actually complete.
+	if args.ShowResult != nil {
+		args.ShowResult(ctx, keycloakAdminPassword)
+		return
+	}
 	printPostBootstrapNextSteps(ctx, keycloakAdminPassword, time.Since(bootstrapStarted))
 }
 
@@ -295,6 +340,7 @@ func disasterRecoveryEnabled() bool {
 // Seams for TestPrepareBootstrapChecksGitAccessFirst.
 var (
 	checkGitAccessFn                 = checkGitAccess
+	cloneAndCheckKubeAidFn           = cloneAndCheckKubeAid
 	provisionHetznerInfrastructureFn = provisionHetznerInfrastructure
 )
 
@@ -309,6 +355,11 @@ func prepareBootstrap(ctx context.Context, devEnvArgs *CreateDevEnvArgs) transpo
 	progress.FromCtx(ctx).Describe("Checking access to kubeaid-config")
 	gitAuthMethod := checkGitAccessFn(ctx)
 	devEnvArgs.GitAccessChecked = true
+
+	// Before anything is created too : the KubeAid the cluster runs must be able to run it. On every
+	// provider, bare metal included, which never reaches SetupCluster.
+	progress.FromCtx(ctx).Describe("Checking the KubeAid version")
+	cloneAndCheckKubeAidFn(ctx, gitAuthMethod, true, !devEnvArgs.SkipMonitoringSetup)
 
 	// No NetBird preflight here: the control-plane endpoint is public
 	// for the whole bootstrap. Hetzner clusters bring the LB up with
@@ -345,8 +396,9 @@ func provisionHetznerInfrastructure(ctx context.Context) {
 }
 
 func bootstrapStepCount(args BootstrapClusterArgs) int {
-	// Checking access to kubeaid-config, then creating the management cluster or preparing kubeaid-config.
-	steps := 2
+	// Checking access to kubeaid-config, checking the KubeAid version, then creating the management
+	// cluster or preparing kubeaid-config.
+	steps := 3
 
 	if globals.CloudProviderName == constants.CloudProviderHetzner {
 		steps++ // Provisioning Hetzner infrastructure.
@@ -358,7 +410,7 @@ func bootstrapStepCount(args BootstrapClusterArgs) int {
 		steps++ // Setting up disaster recovery.
 	}
 	if args.BeforeAppSync != nil {
-		steps++ // Restoring the volumes.
+		steps++ // Getting ready to restore.
 	}
 
 	steps++ // Syncing ArgoCD applications.
@@ -558,8 +610,9 @@ func provisionAndSetupMainCluster(ctx context.Context, args ProvisionAndSetupMai
 		GitAuthMethod:    args.GitAuthMethod,
 
 		// Without clusterctl move, Cluster API stays on the management cluster : a BYOH main cluster
-		// then doesn't need the operator or the provider.
-		SkipClusterAPI: globals.CloudProviderName == constants.CloudProviderBYOH && args.SkipClusterctlMove,
+		// then doesn't need the operator or the provider. A drill never moves it either.
+		SkipClusterAPI: args.SkipClusterctlMove &&
+			(globals.CloudProviderName == constants.CloudProviderBYOH || (args.CreateDevEnvArgs != nil && args.Drill != nil)),
 	})
 
 	if !kubernetes.UsingClusterAPI() {

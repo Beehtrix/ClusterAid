@@ -96,7 +96,7 @@ func SyncClusterUsingKubeOne(ctx context.Context, args SyncKubeOneClusterArgs) {
 		config.ParsedGeneralConfig.Cluster.Name,
 	)
 	manifestChanged := pushKubeOneManifestChanges(
-		ctx, repo, gitAuthMethod, commitMessage, args.SkipPRWorkflow,
+		ctx, repo, gitAuthMethod, commitMessage, "sync", args.SkipPRWorkflow,
 	)
 	if !manifestChanged {
 		slog.InfoContext(
@@ -306,11 +306,11 @@ func confirmClusterSync(ctx context.Context, bar *progress.Bar, currentVersion s
 				Value(&proceed),
 		),
 	).Run()
-	assert.AssertErrNil(ctx, err,
+	assert.AssertAsked(ctx, err,
 		"Couldn't ask for sync confirmation (no TTY?). Pass --yes to run 'cluster sync' unattended",
 	)
 
-	assert.Assert(ctx, proceed,
+	assert.AssertConsent(ctx, proceed,
 		"Sync declined - nothing was pushed or applied. "+
 			"Rerun when ready, or pass --yes to skip this prompt",
 	)

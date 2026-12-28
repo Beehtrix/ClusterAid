@@ -10,13 +10,14 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"slices"
+	"regexp"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/creasty/defaults"
 	"gopkg.in/yaml.v3"
 	"k8s.io/apimachinery/pkg/util/version"
 
+	"github.com/Obmondo/clusteraid/pkg/cloud"
 	awsCloudProvider "github.com/Obmondo/clusteraid/pkg/cloud/aws"
 	"github.com/Obmondo/clusteraid/pkg/cloud/azure"
 	"github.com/Obmondo/clusteraid/pkg/cloud/byoh"
@@ -52,11 +53,11 @@ func ParseConfigFiles(ctx context.Context, configsDirectory string) {
 	// Read contents of the general config file into ParsedGeneralConfig.
 	{
 		config.GeneralConfigFileContents, err = os.ReadFile(globals.GeneralConfigFilePath())
-		assert.AssertErrNil(ctx, err, "Failed reading general config file")
+		assert.AssertConfigErrNil(ctx, err, "Failed reading general config file")
 
 		//nolint:musttag
 		err = yaml.Unmarshal([]byte(config.GeneralConfigFileContents), config.ParsedGeneralConfig)
-		assert.AssertErrNil(ctx, err, "Failed unmarshalling general config")
+		assert.AssertConfigErrNil(ctx, withoutYAMLValues(err), "Failed unmarshalling general config")
 
 		// Set globals.CloudProviderName by detecting the underlying cloud-provider being used.
 		detectCloudProviderName()
@@ -87,9 +88,9 @@ func ParseConfigFiles(ctx context.Context, configsDirectory string) {
 		// This will later come handy in a lot of places.
 		// Both URLs are required by the config schema (validate:"required").
 		forks.KubeaidFork.ParsedURL, err = git.ParseURL(forks.KubeaidFork.URL)
-		assert.AssertErrNil(ctx, err, "Failed parsing the KubeAid repo URL")
+		assert.AssertConfigErrNil(ctx, err, "Failed parsing the KubeAid repo URL")
 		forks.KubeaidConfigFork.ParsedURL, err = git.ParseURL(forks.KubeaidConfigFork.URL)
-		assert.AssertErrNil(ctx, err, "Failed parsing the kubeaid-config repo URL")
+		assert.AssertConfigErrNil(ctx, err, "Failed parsing the kubeaid-config repo URL")
 
 		// When the user has provided a custom CA certificate path,
 		// read and store the custom CA certificate in config.
@@ -112,18 +113,17 @@ func ParseConfigFiles(ctx context.Context, configsDirectory string) {
 		hydrateNetBirdDefaults()
 
 		// Default KubePrometheus version when not explicitly provided.
-		err = hydrateKubePrometheusVersion(ctx)
-		assert.AssertErrNil(ctx, err, "Failed defaulting KubePrometheus version")
+		hydrateKubePrometheusVersion(ctx)
 	}
 
 	// Read contents of the secrets config file into ParsedSecretsConfig.
 	// This needs to be done before reading the general config.
 	{
 		secretsConfigFileContents, err := os.ReadFile(globals.SecretsConfigFilePath())
-		assert.AssertErrNil(ctx, err, "Failed reading secrets config file")
+		assert.AssertConfigErrNil(ctx, err, "Failed reading secrets config file")
 
 		err = yaml.Unmarshal([]byte(secretsConfigFileContents), config.ParsedSecretsConfig)
-		assert.AssertErrNil(ctx, err, "Failed unmarshalling secrets config")
+		assert.AssertConfigErrNil(ctx, withoutYAMLValues(err), "Failed unmarshalling secrets config")
 
 		// Any AWS credentials the config file didn't carry are retrieved from
 		// the files in ~/.aws. And we panic on failure.
@@ -158,7 +158,12 @@ func ParseConfigFiles(ctx context.Context, configsDirectory string) {
 	hydrateVMSpecs(ctx)
 
 	// Validate the general and secrets configs.
+	// A check that couldn't run, like a network lookup, isn't a mistake in the config.
 	err = validateConfigs(ctx)
+	var couldNotCheck checkError
+	if err != nil && !errors.As(err, &couldNotCheck) {
+		failure.MarkConfigMistake()
+	}
 	assert.AssertErrNil(ctx, err, "Config validation failed")
 
 	// SSH-level checks live outside config validation, so a broken server surfaces as what
@@ -169,63 +174,29 @@ func ParseConfigFiles(ctx context.Context, configsDirectory string) {
 
 // If the user hasn't specified KubePrometheus version, select the latest
 // KubePrometheus version that's officially compatible with the configured K8s version.
-func hydrateKubePrometheusVersion(ctx context.Context) error {
+//
+// When there's none, or the K8s version doesn't parse, it's left unset : validation runs after it,
+// and says what's wrong, with the provider's reason first.
+func hydrateKubePrometheusVersion(ctx context.Context) {
 	if config.ParsedGeneralConfig.KubePrometheus != nil &&
 		len(config.ParsedGeneralConfig.KubePrometheus.Version) > 0 {
-		return nil
+		return
 	}
 
 	parsedK8sVersion, err := version.ParseGeneric(config.ParsedGeneralConfig.Cluster.K8sVersion)
 	if err != nil {
-		return fmt.Errorf("failed parsing Kubernetes semantic version: %w", err)
+		return
 	}
 
 	k8sMajorMinorVersion := fmt.Sprintf("v%d.%d", parsedK8sVersion.Major(), parsedK8sVersion.Minor())
-	compatibleKubePrometheusVersions, ok := constants.KubernetesKubePrometheusVersionCompatibilityMatrix[k8sMajorMinorVersion]
-	if !ok {
-		return fmt.Errorf(
-			"unsupported Kubernetes version %s for KubePrometheus compatibility matrix",
-			k8sMajorMinorVersion,
-		)
-	}
-	if len(compatibleKubePrometheusVersions) == 0 {
-		return fmt.Errorf(
-			"no compatible KubePrometheus versions found for Kubernetes version %s",
-			k8sMajorMinorVersion,
-		)
+	compatibleKubePrometheusVersions, err := kubePrometheusVersionsFor(k8sMajorMinorVersion)
+	if err != nil {
+		slog.DebugContext(ctx, "No KubePrometheus version to default to", slog.Any("error", err))
+		return
 	}
 
-	sortedCompatibleKubePrometheusVersions := slices.Clone(compatibleKubePrometheusVersions)
-	var sortErr error
-	slices.SortFunc(sortedCompatibleKubePrometheusVersions, func(a, b string) int {
-		if sortErr != nil {
-			return 0
-		}
-		parsedA, err := version.ParseGeneric(a)
-		if err != nil {
-			sortErr = fmt.Errorf("failed parsing KubePrometheus semantic version %q: %w", a, err)
-			return 0
-		}
-
-		parsedB, err := version.ParseGeneric(b)
-		if err != nil {
-			sortErr = fmt.Errorf("failed parsing KubePrometheus semantic version %q: %w", b, err)
-			return 0
-		}
-
-		cmp, err := parsedA.Compare(parsedB.String())
-		if err != nil {
-			sortErr = fmt.Errorf("failed comparing KubePrometheus versions: %w", err)
-			return 0
-		}
-
-		return cmp
-	})
-	if sortErr != nil {
-		return sortErr
-	}
-
-	selected := sortedCompatibleKubePrometheusVersions[len(sortedCompatibleKubePrometheusVersions)-1]
+	// Oldest first, so the newest is the last.
+	selected := compatibleKubePrometheusVersions[len(compatibleKubePrometheusVersions)-1]
 	config.ParsedGeneralConfig.KubePrometheus = &config.KubePrometheusConfig{
 		Version: selected,
 	}
@@ -234,7 +205,6 @@ func hydrateKubePrometheusVersion(ctx context.Context) error {
 		slog.String("k8s_version", k8sMajorMinorVersion),
 		slog.String("selected_version", selected),
 	)
-	return nil
 }
 
 // Based on the parsed config, detects the underlying cloud-provider name.
@@ -260,6 +230,7 @@ func detectCloudProviderName() {
 		globals.CloudProviderName = constants.CloudProviderLocal
 
 	default:
+		failure.MarkConfigMistake()
 		slog.Error("No cloud-provider specific details provided")
 		failure.Exit()
 	}
@@ -338,7 +309,7 @@ func hydrateCABundle(ctx context.Context) {
 	}
 
 	caBundle, err := os.ReadFile(caBundlePath)
-	assert.AssertErrNil(ctx, err, "Failed reading file", slog.String("path", caBundlePath))
+	assert.AssertConfigErrNil(ctx, err, "Failed reading file", slog.String("path", caBundlePath))
 
 	config.ParsedGeneralConfig.Git.CABundle = caBundle
 }
@@ -386,6 +357,27 @@ func hydrateBYOHSSHPorts() {
 	}
 }
 
+// assertVMSpecs stops the run when a node group's VM type couldn't be looked up. A type the cloud
+// doesn't have is a mistake in general.yaml.
+func assertVMSpecs(ctx context.Context, err error, message string, vmType slog.Attr) {
+	if errors.Is(err, cloud.ErrUnknownVMType) {
+		failure.MarkConfigMistake()
+	}
+	assert.AssertErrNil(ctx, err, message, vmType)
+}
+
+// yamlValue is a value yaml quotes in an unmarshal error, like `superse...`.
+var yamlValue = regexp.MustCompile("`[^`]*`")
+
+// withoutYAMLValues takes the values out of a yaml unmarshal error. One that wasn't parsed isn't
+// known to the failure report's redaction, and it may be part of a secret.
+func withoutYAMLValues(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(yamlValue.ReplaceAllString(err.Error(), "a value"))
+}
+
 // For each node-group, fills up the cpu and memory (fetched using the corresponding cloud SDK) of
 // the corresponding VM type being used.
 func hydrateVMSpecs(ctx context.Context) {
@@ -395,9 +387,7 @@ func hydrateVMSpecs(ctx context.Context) {
 
 		for i, nodeGroup := range awsConfig.NodeGroups {
 			instanceSpecs, err := globals.CloudProvider.GetVMSpecs(ctx, nodeGroup.InstanceType)
-			assert.AssertErrNil(ctx, err, "Failed getting VM specs for instance type",
-				slog.String("instance-type", nodeGroup.InstanceType),
-			)
+			assertVMSpecs(ctx, err, "Failed getting VM specs for instance type", slog.String("instance-type", nodeGroup.InstanceType))
 
 			awsConfig.NodeGroups[i].CPU = instanceSpecs.CPU
 			awsConfig.NodeGroups[i].Memory = instanceSpecs.Memory
@@ -408,9 +398,7 @@ func hydrateVMSpecs(ctx context.Context) {
 
 		for i, nodeGroup := range azureConfig.NodeGroups {
 			vmSpecs, err := globals.CloudProvider.GetVMSpecs(ctx, nodeGroup.VMSize)
-			assert.AssertErrNil(ctx, err, "Failed getting VM specs for VM size",
-				slog.String("vm-size", nodeGroup.VMSize),
-			)
+			assertVMSpecs(ctx, err, "Failed getting VM specs for VM size", slog.String("vm-size", nodeGroup.VMSize))
 
 			azureConfig.NodeGroups[i].CPU = vmSpecs.CPU
 			azureConfig.NodeGroups[i].Memory = vmSpecs.Memory
@@ -421,9 +409,7 @@ func hydrateVMSpecs(ctx context.Context) {
 
 		for i, nodeGroup := range hetznerConfig.NodeGroups.HCloud {
 			machineSpecs, err := globals.CloudProvider.GetVMSpecs(ctx, nodeGroup.MachineType)
-			assert.AssertErrNil(ctx, err, "Failed getting VM specs for machine type",
-				slog.String("machine-type", nodeGroup.MachineType),
-			)
+			assertVMSpecs(ctx, err, "Failed getting VM specs for machine type", slog.String("machine-type", nodeGroup.MachineType))
 			assert.AssertNotNil(
 				ctx,
 				machineSpecs.RootVolumeSize,

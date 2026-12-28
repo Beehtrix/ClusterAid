@@ -73,8 +73,9 @@ func commitToKubeAidConfig(ctx context.Context, skipPRWorkflow bool, message str
 func yqEdit(ctx context.Context, file, expression string) error {
 	yqCmd := yqCmdLib.New()
 	yqCmd.SetArgs([]string{"eval", expression, file, "--inplace"})
+	yqCmd.SilenceErrors, yqCmd.SilenceUsage = true, true
 	if err := yqCmd.ExecuteContext(ctx); err != nil {
-		return fmt.Errorf("editing %s with %q: %w", file, expression, err)
+		return fmt.Errorf("editing %s: %w", path.Base(file), err)
 	}
 	return nil
 }
@@ -93,16 +94,14 @@ func recoverySettings(plan recoveryPlan) clusterFolderChange {
 			return err
 		}
 
-		rendered, err := plan.render()
-		if err != nil {
-			return fmt.Errorf("rendering %s: %w", recoveryPlanFile, err)
-		}
-		return os.WriteFile(path.Join(clusterDir, recoveryPlanFile), rendered, 0o600)
+		return writePlan(clusterDir, plan)
 	}
 }
 
 func setRecoverySettings(ctx context.Context, valuesFile string, restore databaseRestore) error {
 	expression := fmt.Sprintf(".global.postgresql.revision = %d", restore.NewRevision)
+	// An earlier recovery that never got back to normal may have left its settings.
+	expression += ` | del(.global.postgresql.recover)`
 	if restore.pointInTime() {
 		expression += fmt.Sprintf(` | .global.postgresql.recover = {"enabled": true, "revision": %d}`, restore.FromRevision)
 	}
@@ -119,6 +118,10 @@ func raiseRevisions(ctx context.Context, generalConfigFile string, plan recovery
 		return nil
 	}
 	for _, restore := range plan.Databases {
+		// Only ClusterAid's own databases have their revision there. An app's is in its values file.
+		if restore.database.App != "" {
+			continue
+		}
 		expression := fmt.Sprintf(".cloud.disasterRecovery.databaseBackups.revisions.%s = %d",
 			restore.Instance, restore.NewRevision)
 		if err := yqEdit(ctx, generalConfigFile, expression); err != nil {
@@ -135,11 +138,14 @@ func raiseLocalRevisions(ctx context.Context, plan recoveryPlan) error {
 		return err
 	}
 
-	backups := config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups
-	if backups.Revisions == nil {
-		backups.Revisions = map[string]int{}
-	}
 	for _, restore := range plan.Databases {
+		if restore.database.App != "" {
+			continue
+		}
+		backups := config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups
+		if backups.Revisions == nil {
+			backups.Revisions = map[string]int{}
+		}
 		backups.Revisions[restore.Instance] = restore.NewRevision
 	}
 
@@ -159,22 +165,33 @@ func raiseLocalRevisions(ctx context.Context, plan recoveryPlan) error {
 // backToNormal is commit 2: the recover settings and the plan file go; the new backup folders stay.
 func backToNormal(plan recoveryPlan) clusterFolderChange {
 	return func(ctx context.Context, clusterDir, relativeDir string, workTree *goGit.Worktree) error {
-		for _, restore := range plan.Databases {
-			if !restore.pointInTime() {
-				continue
-			}
-			if err := yqEdit(ctx, path.Join(clusterDir, appValuesFile(restore.database)), "del(.global.postgresql.recover)"); err != nil {
-				return err
-			}
+		if err := removeRecoverSettings(ctx, clusterDir, plan); err != nil {
+			return err
 		}
 
-		if _, err := os.Stat(path.Join(clusterDir, recoveryPlanFile)); errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		// Staged here, since committing stages only files that are still on disk.
-		if _, err := workTree.Remove(path.Join(relativeDir, recoveryPlanFile)); err != nil {
-			return fmt.Errorf("removing %s: %w", recoveryPlanFile, err)
-		}
+		return removePlan(clusterDir, relativeDir, workTree)
+	}
+}
+
+func removePlan(clusterDir, relativeDir string, workTree *goGit.Worktree) error {
+	if _, err := os.Stat(path.Join(clusterDir, recoveryPlanFile)); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
+	// Staged here, since committing stages only files that are still on disk.
+	if _, err := workTree.Remove(path.Join(relativeDir, recoveryPlanFile)); err != nil {
+		return fmt.Errorf("removing %s: %w", recoveryPlanFile, err)
+	}
+	return nil
+}
+
+func removeRecoverSettings(ctx context.Context, clusterDir string, plan recoveryPlan) error {
+	for _, restore := range plan.Databases {
+		if !restore.pointInTime() {
+			continue
+		}
+		if err := yqEdit(ctx, path.Join(clusterDir, appValuesFile(restore.database)), "del(.global.postgresql.recover)"); err != nil {
+			return err
+		}
+	}
+	return nil
 }

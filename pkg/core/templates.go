@@ -19,6 +19,7 @@ import (
 	"github.com/Obmondo/clusteraid/pkg/cloud/aws"
 	"github.com/Obmondo/clusteraid/pkg/cloud/azure"
 	"github.com/Obmondo/clusteraid/pkg/cloud/hetzner"
+	"github.com/Obmondo/clusteraid/pkg/compatibility"
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
 	corenetbird "github.com/Obmondo/clusteraid/pkg/core/netbird"
@@ -343,7 +344,7 @@ func getTemplateValues(ctx context.Context) *TemplateValues {
 		LocalK0s:        config.LocalK0sEnabled(),
 
 		BYOHConfig:  config.ParsedGeneralConfig.Cloud.BYOH,
-		BYOHVersion: constants.BYOHVersion,
+		BYOHVersion: compatibility.BYOHVersion(),
 
 		DisasterRecoveryConfig:  config.ParsedGeneralConfig.Cloud.DisasterRecovery,
 		KeycloakDatabaseBackup:  databaseBackupValues(constants.PostgresInstanceKeycloak),

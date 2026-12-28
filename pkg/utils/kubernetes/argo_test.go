@@ -22,6 +22,8 @@ import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	k8sAPIErrors "k8s.io/apimachinery/pkg/api/errors"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -618,6 +620,28 @@ func TestSyncAllArgoCDAppsOrderedSteps(t *testing.T) {
 		"traefik's hook must run before the remaining-apps loop")
 }
 
+// An App that's held back isn't synced later in the run either, and the others are.
+func TestSyncAllArgoCDAppsHoldsAnAppBack(t *testing.T) {
+	appList := &argoCDV1Alpha1.ApplicationList{}
+	for _, name := range []string{"graylog", "traefik"} {
+		appList.Items = append(appList.Items, argoCDV1Alpha1.Application{ObjectMeta: metaV1.ObjectMeta{Name: name}})
+	}
+	client := &fakeArgoCDAppClient{
+		listResponse: appList,
+		getResponses: []fakeGetResponse{{app: syncedApp()}},
+	}
+	mgr := NewArgoCDAppManager(client, nil)
+
+	err := mgr.syncAllArgoCDApps(context.Background(), true, []AppSyncStep{{
+		Name:       "graylog",
+		BeforeSync: func(context.Context) error { return ErrHoldApp },
+		AfterSync:  func(context.Context) error { t.Error("ran the after-sync hook"); return nil },
+	}})
+	require.NoError(t, err)
+	assert.NotContains(t, client.getAppNames, "graylog")
+	assert.Contains(t, client.getAppNames, "traefik")
+}
+
 func TestSyncArgoCDApp(t *testing.T) {
 	t.Parallel()
 
@@ -729,6 +753,32 @@ func TestSyncArgoCDAppReissuesSync(t *testing.T) {
 				"Sync must be re-issued, not just polled")
 		})
 	}
+}
+
+// An App that never gets Synced stops the sync once argoCDAppTimeout passes, naming it, rather than
+// waiting forever. A caller's own deadline is kept.
+func TestSyncArgoCDAppTimesOut(t *testing.T) {
+	origBackoff, origRetry, origTimeout := argoCDSyncInProgressBackoff, argoCDSyncRetryInterval, argoCDAppTimeout
+	t.Cleanup(func() {
+		argoCDSyncInProgressBackoff, argoCDSyncRetryInterval, argoCDAppTimeout = origBackoff, origRetry, origTimeout
+	})
+	argoCDSyncInProgressBackoff, argoCDSyncRetryInterval = time.Millisecond, time.Millisecond
+	argoCDAppTimeout = 50 * time.Millisecond
+
+	client := &fakeArgoCDAppClient{
+		syncResponse: &argoCDV1Alpha1.Application{},
+		getResponses: []fakeGetResponse{{app: appWithOverallStatus(argoCDV1Alpha1.SyncStatusCodeOutOfSync)}},
+	}
+	err := NewArgoCDAppManager(client, nil).syncArgoCDApp(context.Background(), "my-app", nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Contains(t, err.Error(), "ArgoCD App my-app didn't get synced")
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	bounded, stop := withArgoCDAppTimeout(ctx)
+	defer stop()
+	deadline, _ := bounded.Deadline()
+	assert.Greater(t, time.Until(deadline), 59*time.Minute, "the caller's deadline is kept")
 }
 
 // TestIsArgoCDTransientTransportError pins which errors syncArgoCDApp
@@ -1572,5 +1622,90 @@ func TestSetupKubeAgentArgoCDProjectRole_Token(t *testing.T) {
 			assert.Equal(t, "true", got.Annotations[constants.AnnotationSealedSecretsManaged],
 				"Sealed Secrets refuses to take over a Secret without this annotation")
 		})
+	}
+}
+
+// fakeManagedResources is an ArgoCD that renders one App, and answers nothing else.
+type fakeManagedResources struct {
+	application.ApplicationServiceClient
+	items []*argoCDV1Alpha1.ResourceDiff
+	// refreshes are the kinds of refresh asked for before the resources were read.
+	refreshes []string
+}
+
+func (f *fakeManagedResources) Get(_ context.Context, q *application.ApplicationQuery, _ ...grpc.CallOption) (*argoCDV1Alpha1.Application, error) {
+	f.refreshes = append(f.refreshes, q.GetRefresh())
+	return syncedApp(), nil
+}
+
+func (f *fakeManagedResources) ManagedResources(context.Context, *application.ResourcesQuery, ...grpc.CallOption,
+) (*application.ManagedResourcesResponse, error) {
+	return &application.ManagedResourcesResponse{Items: f.items}, nil
+}
+
+// Mutates package state — sequential only.
+func TestGetArgoCDAppTargetResource(t *testing.T) {
+	saved := globals.ArgoCDApplicationClient
+	t.Cleanup(func() { globals.ArgoCDApplicationClient = saved })
+
+	const group, kind = "postgresql.cnpg.io", "Cluster"
+	argoCD := &fakeManagedResources{items: []*argoCDV1Alpha1.ResourceDiff{
+		{Group: group, Kind: kind, Name: "demo-pgsql", TargetState: `{"apiVersion":"postgresql.cnpg.io/v1","kind":"Cluster","spec":{"instances":2}}`},
+		{Group: group, Kind: kind, Name: "to-prune", TargetState: "null"},
+	}}
+	globals.ArgoCDApplicationClient = argoCD
+
+	target, err := GetArgoCDAppTargetResource(context.Background(), "demo-app", group, kind, "demo-pgsql")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"instances": int64(2)}, target.Object["spec"])
+	assert.Equal(t, []string{string(argoCDV1Alpha1.RefreshTypeHard)}, argoCD.refreshes)
+
+	for _, name := range []string{"to-prune", "absent"} {
+		target, err := GetArgoCDAppTargetResource(context.Background(), "demo-app", group, kind, name)
+		require.NoError(t, err)
+		assert.Nil(t, target, name)
+	}
+}
+
+func TestArgoCDAppSyncsAutomatically(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		spec map[string]any
+		want bool
+	}{
+		"no sync policy": {spec: map[string]any{}},
+		"only options":   {spec: map[string]any{"syncPolicy": map[string]any{"syncOptions": []any{"CreateNamespace=true"}}}},
+		"automated":      {spec: map[string]any{"syncPolicy": map[string]any{"automated": map[string]any{"prune": true}}}, want: true},
+		"turned off":     {spec: map[string]any{"syncPolicy": map[string]any{"automated": map[string]any{"enabled": false}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			app := &unstructured.Unstructured{Object: map[string]any{"spec": test.spec}}
+			app.SetGroupVersionKind(argoCDV1Alpha1.ApplicationSchemaGroupVersionKind)
+			app.SetNamespace(constants.NamespaceArgoCD)
+			app.SetName("demo-app")
+
+			got, err := ArgoCDAppSyncsAutomatically(context.Background(), crFake.NewClientBuilder().WithScheme(runtime.NewScheme()).WithObjects(app).Build(), "demo-app")
+			require.NoError(t, err)
+			assert.Equal(t, test.want, got)
+		})
+	}
+}
+
+func TestArgoCDAppHasAnnotation(t *testing.T) {
+	t.Parallel()
+
+	app := &unstructured.Unstructured{}
+	app.SetGroupVersionKind(argoCDV1Alpha1.ApplicationSchemaGroupVersionKind)
+	app.SetNamespace(constants.NamespaceArgoCD)
+	app.SetName("demo-app")
+	app.SetAnnotations(map[string]string{"demo.example.com/there": ""})
+	kubeClient := crFake.NewClientBuilder().WithScheme(runtime.NewScheme()).WithObjects(app).Build()
+
+	for annotation, want := range map[string]bool{"demo.example.com/there": true, "demo.example.com/absent": false} {
+		got, err := ArgoCDAppHasAnnotation(context.Background(), kubeClient, "demo-app", annotation)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, annotation)
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
-	"time"
 
 	argoCDV1Aplha1 "github.com/argoproj/argo-cd/v3/pkg/apis/application/v1alpha1"
 	yqCmdLib "github.com/mikefarah/yq/v4/cmd"
@@ -36,6 +35,10 @@ type (
 )
 
 func UpgradeCluster(ctx context.Context, args UpgradeClusterArgs) {
+	// The cluster's own KubeAid, which may be newer than the one clusteraid is built against or a
+	// fork, must be able to run the version it moves to : check what its clone pins.
+	cloneAndCheckKubeAid(ctx, git.GetGitAuthMethod(ctx), false, false)
+
 	// Update the values-capi-cluster.yaml file in the kubeaid-config repo.
 	updateCapiClusterValuesFile(ctx, &args)
 
@@ -131,10 +134,7 @@ func updateCapiClusterValuesFile(ctx context.Context, args *UpgradeClusterArgs) 
 	targetBranchName := defaultBranchName
 	if !args.SkipPRWorkflow {
 		// Create and checkout to a new branch.
-		newBranchName := fmt.Sprintf("kubeaid-%s-%d",
-			config.ParsedGeneralConfig.Cluster.Name,
-			time.Now().Unix(),
-		)
+		newBranchName := git.PRBranch(config.ParsedGeneralConfig.Forks.KubeaidConfigFork.Directory, "upgrade")
 		git.CreateAndCheckoutToBranch(ctx, repo, newBranchName, workTree, gitAuthMethod)
 
 		targetBranchName = newBranchName

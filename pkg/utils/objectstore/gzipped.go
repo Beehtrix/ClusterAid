@@ -11,6 +11,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Obmondo/clusteraid/pkg/constants"
 )
@@ -19,6 +20,9 @@ import (
 type GzippedObject struct {
 	Name    string
 	Content []byte
+
+	// Modified is when the object was written, or zero when the store doesn't say.
+	Modified time.Time
 }
 
 // MaxGunzippedSize caps how much of one object, once gunzipped, is read into memory. A key backup
@@ -39,15 +43,29 @@ func TopLevelGzipped(names []string) []string {
 	return kept
 }
 
-// Gunzip reads body, gunzipped, into memory. It refuses content larger than MaxGunzippedSize.
-func Gunzip(body io.Reader) ([]byte, error) {
+// OpenBackup returns a backup's content as it was before the upload. Every sealed-secrets key backup
+// and etcd snapshot goes through here, so this is the one place that knows how they're packed: a
+// name ending in .gz is gunzipped, and anything else is returned as it is.
+func OpenBackup(name string, body io.Reader) (io.ReadCloser, error) {
+	if !strings.HasSuffix(name, constants.GzippedFilenameSuffix) {
+		return io.NopCloser(body), nil
+	}
 	gzipReader, err := gzip.NewReader(body)
 	if err != nil {
 		return nil, fmt.Errorf("creating gzip reader: %w", err)
 	}
-	defer gzipReader.Close()
+	return gzipReader, nil
+}
 
-	content, err := io.ReadAll(io.LimitReader(gzipReader, MaxGunzippedSize+1))
+// ReadBackup reads a small backup into memory. It refuses content larger than MaxGunzippedSize.
+func ReadBackup(name string, body io.Reader) ([]byte, error) {
+	backup, err := OpenBackup(name, body)
+	if err != nil {
+		return nil, err
+	}
+	defer backup.Close()
+
+	content, err := io.ReadAll(io.LimitReader(backup, MaxGunzippedSize+1))
 	if err != nil {
 		return nil, fmt.Errorf("gunzipping: %w", err)
 	}

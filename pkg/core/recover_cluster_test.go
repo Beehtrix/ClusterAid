@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/charmbracelet/huh"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	awsCloudProvider "github.com/Obmondo/clusteraid/pkg/cloud/aws"
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
 	"github.com/Obmondo/clusteraid/pkg/globals"
@@ -25,14 +27,21 @@ import (
 func setUpRecoverTest(t *testing.T, provider string) (*[]string, *[]BootstrapClusterArgs) {
 	t.Helper()
 	messages := setUpPivotTest(t)
+	useLockBucket(t)
 
 	origProvider, origSecrets, origTemp := globals.CloudProviderName, config.ParsedSecretsConfig, constants.TempDirectory
 	origRead, origBootstrap, origInterrupt := readSealedSecretsKeyBackupsFn, bootstrapClusterFn, onInterruptFn
 	origExists, origDelete, origRemove := k3dClusterExistsFn, deleteK3DClusterFn, removeAllFn
+	origUnfinished, origServers, origFolder := readUnfinishedPlanFn, runningClusterServersFn, readDatabaseInventoryFn
+	origClusterFolder, origConfirm, origTerminal := readClusterFolderFn, askTypedClusterName, stdinIsTerminal
+	origRobot, origEKS := bareMetalCloudFn, oldEKSClusterFn
 	t.Cleanup(func() {
 		globals.CloudProviderName, config.ParsedSecretsConfig, constants.TempDirectory = origProvider, origSecrets, origTemp
 		readSealedSecretsKeyBackupsFn, bootstrapClusterFn, onInterruptFn = origRead, origBootstrap, origInterrupt
 		k3dClusterExistsFn, deleteK3DClusterFn, removeAllFn = origExists, origDelete, origRemove
+		readUnfinishedPlanFn, runningClusterServersFn, readDatabaseInventoryFn = origUnfinished, origServers, origFolder
+		readClusterFolderFn, askTypedClusterName, stdinIsTerminal = origClusterFolder, origConfirm, origTerminal
+		bareMetalCloudFn, oldEKSClusterFn = origRobot, origEKS
 	})
 
 	globals.CloudProviderName = provider
@@ -45,6 +54,15 @@ func setUpRecoverTest(t *testing.T, provider string) (*[]string, *[]BootstrapClu
 
 	readSealedSecretsKeyBackupsFn = func(context.Context) ([]kubernetes.SealedSecretsKeyBackup, error) {
 		return []kubernetes.SealedSecretsKeyBackup{{Name: "20261201.gz", Content: []byte("{}")}}, nil
+	}
+	readClusterFolderFn = func(context.Context) (clusterFolder, error) { return clusterFolder{}, nil }
+	haveValuesFiles(t)
+	readUnfinishedPlanFn = func(context.Context, recoverKind) (*recoveryPlan, error) { return nil, nil }
+	runningClusterServersFn = func(context.Context, string) ([]string, error) { return nil, nil }
+	askTypedClusterName = func(string) error { t.Fatal("asked to confirm"); return nil }
+	bareMetalCloudFn = func() (bareMetalCloud, error) { return nil, errors.New("no Robot account in this test") }
+	oldEKSClusterFn = func(context.Context, string) (awsCloudProvider.EKSLeft, error) {
+		return awsCloudProvider.EKSLeft{}, nil
 	}
 	bootstraps := &[]BootstrapClusterArgs{}
 	bootstrapClusterFn = func(_ context.Context, args BootstrapClusterArgs) {
@@ -139,7 +157,7 @@ func TestRecoverClusterHandsTheKeysToTheBootstrap(t *testing.T) {
 	withDisasterRecovery("42.0.0")
 
 	report := runStopping(t, messages, func() {
-		RecoverCluster(context.Background(), RecoverClusterArgs{ManagementClusterName: "mgmt-acme"})
+		RecoverCluster(context.Background(), RecoverClusterArgs{ManagementClusterName: "mgmt-acme", Yes: true})
 	})
 
 	assert.Empty(t, report)
@@ -319,7 +337,6 @@ func TestRecoverClusterCommitsAroundTheRebuild(t *testing.T) {
 	assert.Empty(t, report)
 	require.Len(t, *bootstraps, 1)
 	assert.Equal(t, []string{"recovery settings"}, *commits, "commit 1 comes before the rebuild")
-	assert.Nil(t, (*bootstraps)[0].BeforeAppSync, "Hetzner has no Velero volumes to restore")
 	assert.Equal(t, 3, config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups.Revisions[constants.PostgresInstanceKeycloak])
 
 	require.NotNil(t, (*bootstraps)[0].AfterAppsUp)
@@ -352,17 +369,64 @@ func TestRecoverClusterStopsBeforeAnyChange(t *testing.T) {
 		assert.Empty(t, *commits)
 		assert.Empty(t, *bootstraps)
 	})
+}
 
-	t.Run("Hetzner bare metal", func(t *testing.T) {
-		messages, bootstraps, commits := setUpDatabaseRecoverTest(t, constants.OldestDatabaseRecoveryKubeAidVersion)
-		config.ParsedGeneralConfig.Cloud.Hetzner = &config.HetznerConfig{Mode: constants.HetznerModeBareMetal}
-
-		report := runStopping(t, messages, func() {
-			RecoverCluster(context.Background(), RecoverClusterArgs{Yes: true})
+// A cluster without database backups is rebuilt only once its name is typed, too.
+func TestRecoverClusterConfirmsWithoutDatabaseBackups(t *testing.T) {
+	setUp := func(t *testing.T) (*[]string, *[]BootstrapClusterArgs) {
+		t.Helper()
+		messages, bootstraps := setUpRecoverTest(t, constants.CloudProviderAWS)
+		withDisasterRecovery("42.0.0")
+		stdinIsTerminal = func() bool { return true }
+		return messages, bootstraps
+	}
+	run := func(t *testing.T, messages *[]string) string {
+		t.Helper()
+		return runStopping(t, messages, func() {
+			RecoverCluster(context.Background(), RecoverClusterArgs{Kind: string(recoverKindDisasterRecovery)})
 		})
+	}
 
-		assert.Contains(t, report, "Hetzner bare-metal clusters")
-		assert.Empty(t, *commits)
+	t.Run("confirmed", func(t *testing.T) {
+		messages, bootstraps := setUp(t)
+		asked := ""
+		askTypedClusterName = func(name string) error { asked = name; return nil }
+
+		assert.Empty(t, run(t, messages))
+		assert.Equal(t, config.ParsedGeneralConfig.Cluster.Name, asked)
+		assert.Len(t, *bootstraps, 1)
+	})
+
+	t.Run("cancelled", func(t *testing.T) {
+		messages, bootstraps := setUp(t)
+		cancelled := stubCancel(t)
+		askTypedClusterName = func(string) error { return huh.ErrUserAborted }
+
+		run(t, messages)
+		assert.Equal(t, 1, *cancelled)
 		assert.Empty(t, *bootstraps)
 	})
+
+	t.Run("no terminal", func(t *testing.T) {
+		messages, bootstraps := setUp(t)
+		stdinIsTerminal = func() bool { return false }
+
+		assert.Contains(t, run(t, messages), "--yes")
+		assert.Empty(t, *bootstraps)
+	})
+
+	t.Run("kubeaid-config can't be read", func(t *testing.T) {
+		messages, bootstraps := setUp(t)
+		readClusterFolderFn = func(context.Context) (clusterFolder, error) { return clusterFolder{}, errors.New("no key") }
+
+		assert.Contains(t, run(t, messages), "no key. Nothing was changed.")
+		assert.Empty(t, *bootstraps)
+	})
+}
+
+func haveValuesFiles(t *testing.T) {
+	t.Helper()
+	saved := missingValuesFilesFn
+	t.Cleanup(func() { missingValuesFilesFn = saved })
+	missingValuesFilesFn = func([]backedUpDatabase) []backedUpDatabase { return nil }
 }

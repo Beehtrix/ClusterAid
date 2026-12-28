@@ -6,8 +6,8 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,6 +41,7 @@ func TestCreateBackup(t *testing.T) {
 		name            string
 		backupName      string
 		interceptCreate func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error
+		exists          bool
 		wantErr         bool
 		wantErrSubstr   string
 	}{
@@ -51,6 +52,12 @@ func TestCreateBackup(t *testing.T) {
 		{
 			name:       "creates a Velero Backup with another name",
 			backupName: "pre-upgrade-backup",
+		},
+		{
+			// An earlier run, stopped after this step, created it already.
+			name:       "Backup that exists already is fine",
+			backupName: "init",
+			exists:     true,
 		},
 		{
 			name:       "Create failure returns error",
@@ -69,6 +76,11 @@ func TestCreateBackup(t *testing.T) {
 
 			builder := crFake.NewClientBuilder().
 				WithScheme(scheme)
+			if tc.exists {
+				builder = builder.WithObjects(&veleroV1.Backup{ObjectMeta: metaV1.ObjectMeta{
+					Name: tc.backupName, Namespace: constants.NamespaceVelero,
+				}})
+			}
 
 			if tc.interceptCreate != nil {
 				builder = builder.WithInterceptorFuncs(interceptor.Funcs{
@@ -98,187 +110,36 @@ func TestCreateBackup(t *testing.T) {
 	}
 }
 
-func TestGetLatestVeleroBackup(t *testing.T) {
+// A rerun takes the init backup again only when the one an earlier run took failed.
+func TestCreateBackupRetakesAFailedOne(t *testing.T) {
 	t.Parallel()
-
 	scheme := newVeleroTestScheme(t)
 
-	now := time.Now()
-	older := now.Add(-2 * time.Hour)
-	newer := now.Add(-1 * time.Hour)
-
-	tests := []struct {
-		name           string
-		backups        []runtime.Object
-		interceptList  func(ctx context.Context, cl client.WithWatch, list client.ObjectList, opts ...client.ListOption) error
-		wantBackupName string
-		wantErr        bool
-		wantErrSubstr  string
+	for _, tc := range []struct {
+		phase       veleroV1.BackupPhase
+		wantBackups int
 	}{
-		{
-			name: "single backup is returned",
-			backups: []runtime.Object{
-				&veleroV1.Backup{
-					ObjectMeta: metaV1.ObjectMeta{
-						Name:      "backup-only",
-						Namespace: constants.NamespaceVelero,
-					},
-					Status: veleroV1.BackupStatus{
-						StartTimestamp: &metaV1.Time{Time: older},
-					},
-				},
-			},
-			wantBackupName: "backup-only",
-		},
-		{
-			name: "latest backup is selected when multiple exist",
-			backups: []runtime.Object{
-				&veleroV1.Backup{
-					ObjectMeta: metaV1.ObjectMeta{
-						Name:      "backup-old",
-						Namespace: constants.NamespaceVelero,
-					},
-					Status: veleroV1.BackupStatus{
-						StartTimestamp: &metaV1.Time{Time: older},
-					},
-				},
-				&veleroV1.Backup{
-					ObjectMeta: metaV1.ObjectMeta{
-						Name:      "backup-new",
-						Namespace: constants.NamespaceVelero,
-					},
-					Status: veleroV1.BackupStatus{
-						StartTimestamp: &metaV1.Time{Time: newer},
-					},
-				},
-			},
-			wantBackupName: "backup-new",
-		},
-		{
-			name:          "no backups found returns error",
-			backups:       []runtime.Object{},
-			wantErr:       true,
-			wantErrSubstr: "no backups found",
-		},
-		{
-			name: "List failure returns error",
-			interceptList: func(_ context.Context, _ client.WithWatch, _ client.ObjectList, _ ...client.ListOption) error {
-				return fmt.Errorf("api server unavailable")
-			},
-			wantErr:       true,
-			wantErrSubstr: "failed listing velero backups",
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+		{veleroV1.BackupPhaseCompleted, 1},
+		{veleroV1.BackupPhaseInProgress, 1},
+		{veleroV1.BackupPhaseFailed, 2},
+		{veleroV1.BackupPhasePartiallyFailed, 2},
+	} {
+		phase, wantBackups := tc.phase, tc.wantBackups
+		t.Run(string(phase), func(t *testing.T) {
 			t.Parallel()
+			fakeClient := crFake.NewClientBuilder().WithScheme(scheme).WithObjects(&veleroV1.Backup{
+				ObjectMeta: metaV1.ObjectMeta{Name: "init", Namespace: constants.NamespaceVelero},
+				Status:     veleroV1.BackupStatus{Phase: phase},
+			}).Build()
 
-			builder := crFake.NewClientBuilder().
-				WithScheme(scheme).
-				WithStatusSubresource(&veleroV1.Backup{}).
-				WithRuntimeObjects(tc.backups...)
+			require.NoError(t, CreateBackup(context.Background(), "init", fakeClient))
 
-			if tc.interceptList != nil {
-				builder = builder.WithInterceptorFuncs(interceptor.Funcs{
-					List: tc.interceptList,
-				})
+			backups := &veleroV1.BackupList{}
+			require.NoError(t, fakeClient.List(context.Background(), backups))
+			require.Len(t, backups.Items, wantBackups)
+			for _, backup := range backups.Items {
+				assert.True(t, strings.HasPrefix(backup.Name, "init"), backup.Name)
 			}
-
-			fakeClient := builder.Build()
-
-			got, err := GetLatestVeleroBackup(context.Background(), fakeClient)
-			if tc.wantErr {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tc.wantErrSubstr)
-				return
-			}
-			require.NoError(t, err)
-			require.NotNil(t, got)
-			assert.Equal(t, tc.wantBackupName, got.Name)
-		})
-	}
-}
-
-func TestRestoreVeleroBackup(t *testing.T) {
-	t.Parallel()
-
-	scheme := newVeleroTestScheme(t)
-
-	tests := []struct {
-		name            string
-		backup          *veleroV1.Backup
-		interceptCreate func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.CreateOption) error
-		wantErr         bool
-		wantErrSubstr   string
-	}{
-		{
-			name: "creates a Velero Restore object for the given backup",
-			backup: &veleroV1.Backup{
-				ObjectMeta: metaV1.ObjectMeta{
-					Name:      "my-backup",
-					Namespace: constants.NamespaceVelero,
-				},
-			},
-		},
-		{
-			name: "restore name matches backup name",
-			backup: &veleroV1.Backup{
-				ObjectMeta: metaV1.ObjectMeta{
-					Name:      "another-backup",
-					Namespace: constants.NamespaceVelero,
-				},
-			},
-		},
-		{
-			name: "Create failure returns error",
-			backup: &veleroV1.Backup{
-				ObjectMeta: metaV1.ObjectMeta{
-					Name:      "fail-backup",
-					Namespace: constants.NamespaceVelero,
-				},
-			},
-			interceptCreate: func(_ context.Context, _ client.WithWatch, _ client.Object, _ ...client.CreateOption) error {
-				return fmt.Errorf("quota exceeded")
-			},
-			wantErr:       true,
-			wantErrSubstr: "failed creating velero restore",
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			builder := crFake.NewClientBuilder().
-				WithScheme(scheme)
-
-			if tc.interceptCreate != nil {
-				builder = builder.WithInterceptorFuncs(interceptor.Funcs{
-					Create: tc.interceptCreate,
-				})
-			}
-
-			fakeClient := builder.Build()
-
-			err := RestoreVeleroBackup(context.Background(), fakeClient, tc.backup)
-			if tc.wantErr {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tc.wantErrSubstr)
-				return
-			}
-			require.NoError(t, err)
-
-			restore := &veleroV1.Restore{}
-			err = fakeClient.Get(context.Background(),
-				types.NamespacedName{Name: tc.backup.Name, Namespace: tc.backup.Namespace},
-				restore,
-			)
-			require.NoError(t, err)
-			assert.Equal(t, tc.backup.Name, restore.Name)
-			assert.Equal(t, tc.backup.Name, restore.Spec.BackupName)
-			require.NotNil(t, restore.Spec.RestorePVs)
-			assert.True(t, *restore.Spec.RestorePVs)
 		})
 	}
 }

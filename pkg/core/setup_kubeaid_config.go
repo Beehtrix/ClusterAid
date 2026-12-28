@@ -12,7 +12,6 @@ import (
 	"os"
 	"path"
 	"strings"
-	"time"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/mount"
@@ -20,7 +19,6 @@ import (
 	"github.com/docker/docker/pkg/stdcopy"
 	goGit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/transport"
-	yqCmdLib "github.com/mikefarah/yq/v4/cmd"
 
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
@@ -56,6 +54,11 @@ after the main cluster has been provisioned - so the operator merges a single PR
 It expects the KubeAid Config repository to be already cloned in the temp directory.
 */
 func SetupKubeAidConfig(ctx context.Context, args SetupKubeAidConfigArgs) {
+	if args.CreateDevEnvArgs != nil && args.Drill != nil {
+		assert.AssertErrNil(ctx, args.Drill.publish(ctx, args.GitAuthMethod), "Failed publishing the drill's files")
+		return
+	}
+
 	slog.InfoContext(ctx, "Setting up KubeAid config repo")
 
 	bar := progress.FromCtx(ctx)
@@ -97,11 +100,7 @@ func SetupKubeAidConfig(ctx context.Context, args SetupKubeAidConfigArgs) {
 	targetBranchName := defaultBranchName
 	if !args.SkipPRWorkflow {
 		// Create and checkout to a new branch.
-		newBranchName := fmt.Sprintf(
-			"kubeaid-%s-%d",
-			config.ParsedGeneralConfig.Cluster.Name,
-			time.Now().Unix(),
-		)
+		newBranchName := git.PRBranch(config.ParsedGeneralConfig.Forks.KubeaidConfigFork.Directory, "setup")
 		git.CreateAndCheckoutToBranch(ctx, repo, newBranchName, workTree, args.GitAuthMethod)
 
 		targetBranchName = newBranchName
@@ -121,18 +120,10 @@ func SetupKubeAidConfig(ctx context.Context, args SetupKubeAidConfigArgs) {
 		if mainClusterProvisioned {
 			ciliumValuesFilePath := path.Join(clusterDir, "argocd-apps/values-cilium.yaml")
 
-			yqCmd := yqCmdLib.New()
-			yqCmd.SetArgs([]string{
-				"--in-place", "--yaml-output", "--yaml-roundtrip",
-
-				fmt.Sprintf(
-					"(.cilium.k8sServiceHost) = \"%s\" | (.cilium.k8sServicePort) = \"%s\"",
-					mainClusterEndpoint.Hostname(), mainClusterEndpoint.Port(),
-				),
-
-				ciliumValuesFilePath,
-			})
-			err := yqCmd.ExecuteContext(ctx)
+			err := yqEdit(ctx, ciliumValuesFilePath, fmt.Sprintf(
+				"(.cilium.k8sServiceHost) = \"%s\" | (.cilium.k8sServicePort) = \"%s\"",
+				mainClusterEndpoint.Hostname(), mainClusterEndpoint.Port(),
+			))
 			assert.AssertErrNil(
 				ctx, err,
 				"Failed updating main cluster's API server endpoint, in values-cilium.yaml file",
