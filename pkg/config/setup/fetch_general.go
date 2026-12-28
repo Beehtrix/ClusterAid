@@ -4,6 +4,7 @@
 package setup
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,12 +22,18 @@ import (
 	gossh "github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	"github.com/go-git/go-git/v5/storage/memory"
 	"golang.org/x/term"
+	"gopkg.in/yaml.v3"
 
 	"github.com/Obmondo/clusteraid/pkg/config/clusterdir"
 	"github.com/Obmondo/clusteraid/pkg/config/parser"
 	"github.com/Obmondo/clusteraid/pkg/constants"
 	"github.com/Obmondo/clusteraid/pkg/globals"
+	repourl "github.com/Obmondo/clusteraid/pkg/repository/url"
+	"github.com/Obmondo/clusteraid/pkg/utils"
 	"github.com/Obmondo/clusteraid/pkg/utils/failure"
+	"github.com/Obmondo/clusteraid/pkg/utils/git"
+	"github.com/Obmondo/clusteraid/pkg/utils/kubernetes"
+	"github.com/Obmondo/clusteraid/pkg/utils/progress"
 	"github.com/Obmondo/clusteraid/pkg/utils/ui"
 )
 
@@ -61,48 +68,84 @@ var (
 	openConfigRepoFn = openConfigRepo
 	stdinIsTerminal  = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) } //nolint:gosec // G115: file descriptors fit an int.
 	askSourceFn      = askSource
+
+	openOwnConfigRepoFn = openOwnConfigRepo
+	askClusterFolderFn  = askClusterFolder
 )
 
-// FetchMissingGeneralConfig lets `cluster recover` start on a machine without the cluster's
-// general.yaml: the laptop is gone, or another operator runs it. It fetches the copy bootstrap
-// committed to kubeaid-config into the configs directory. It does nothing when general.yaml is
-// already there.
-func FetchMissingGeneralConfig(ctx context.Context, source KubeAidConfigSource) error {
-	if err := parser.ResolveConfigsDirectory(ctx); err != nil {
-		failure.MarkConfigMistake()
-		return fmt.Errorf("resolving config source: %w", err)
+// Recovery is what `cluster recover` needs to start on a machine without the cluster's config files:
+// the laptop is gone, or another operator runs it.
+type Recovery struct {
+	Source KubeAidConfigSource
+
+	// Yes is set when recover shouldn't ask.
+	Yes bool
+
+	// ReadKeyBackups reads the backups of the sealed-secrets keys, with the login in
+	// config.ParsedSecretsConfig.
+	ReadKeyBackups func(context.Context) ([]kubernetes.SealedSecretsKeyBackup, error)
+
+	// repo is kubeaid-config, once general.yaml was fetched from it.
+	repo configRepo
+}
+
+// PrepareRecover is Prepare for `cluster recover`. It fetches a missing general.yaml from
+// kubeaid-config, and asks for a missing secrets.yaml.
+func PrepareRecover(ctx context.Context, recovery Recovery) error {
+	parser.NeverMakeUpSecrets = true
+	return prepare(ctx, &recovery)
+}
+
+// getGeneral finds general.yaml, or fetches the copy bootstrap committed to kubeaid-config.
+func (r *Recovery) getGeneral(ctx context.Context) error {
+	var ask func([]string) (string, error)
+	if !r.Yes && stdinIsTerminal() {
+		ask = func(folders []string) (string, error) { return askClusterFolderFn(ctx, folders) }
+	}
+	found, err := findGeneralConfig(r.Source.Folder, ask)
+	if found || err != nil {
+		return err
 	}
 
-	generalPath := globals.GeneralConfigFilePath()
-	_, err := os.Stat(generalPath)
-	if err == nil {
-		return nil
+	source := r.Source
+	source.Folder = cmp.Or(source.Folder, defaultFolder())
+	content, from, err := r.fetchGeneralConfig(ctx, source)
+	if err != nil {
+		return fmt.Errorf("fetching general.yaml from kubeaid-config: %w", err)
 	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("checking %s: %w", generalPath, err)
+	if err := writeFetched(content); err != nil {
+		return err
 	}
+	slog.InfoContext(ctx, "Fetched general.yaml from kubeaid-config",
+		slog.String("from", from), slog.String("to", globals.GeneralConfigFilePath()))
+	fmt.Fprintf(os.Stderr, "Fetched %s from kubeaid-config into %s\n", from, globals.GeneralConfigFilePath())
+	return nil
+}
 
-	if source.Folder == "" {
-		source.Folder = defaultFolder()
+// writeFetched writes general.yaml to the configs directory, or to the cluster's own one when that's
+// in a git checkout.
+func writeFetched(content []byte) error {
+	var general struct {
+		Cluster struct {
+			Name string `yaml:"name"`
+		} `yaml:"cluster"`
 	}
-
-	content, found, err := fetchGeneralConfig(ctx, source)
+	if err := yaml.Unmarshal(content, &general); err != nil {
+		return fmt.Errorf("parsing the general.yaml in kubeaid-config: %w", err)
+	}
+	directory, err := directoryForSecrets(general.Cluster.Name)
 	if err != nil {
 		return err
 	}
 
-	if err := os.MkdirAll(globals.ConfigsDirectory, 0o700); err != nil {
-		return fmt.Errorf("creating %s: %w", globals.ConfigsDirectory, err)
+	globals.ConfigsDirectory, globals.GeneralConfigFileName = directory, generalConfigName
+	err = writeNewFile(globals.GeneralConfigFilePath(), content)
+	if errors.Is(err, fs.ErrExist) {
+		failure.MarkConfigMistake()
+		return fmt.Errorf("%s has its own configs directory already. Run recover with --%s %s, without --%s",
+			general.Cluster.Name, constants.FlagNameClusterName, general.Cluster.Name, constants.FlagNameConfigsDirectory)
 	}
-	if err := os.WriteFile(generalPath, content, 0o600); err != nil {
-		return fmt.Errorf("writing %s: %w", generalPath, err)
-	}
-
-	slog.InfoContext(ctx, "Fetched general.yaml from kubeaid-config",
-		slog.String("from", found), slog.String("to", generalPath))
-	fmt.Fprintf(os.Stderr, "Fetched %s from kubeaid-config into %s\n", found, generalPath)
-
-	return checkSecretsConfig()
+	return err
 }
 
 // defaultFolder is the cluster's name: from --cluster-name, or from a configs directory under the
@@ -116,7 +159,7 @@ func defaultFolder() string {
 
 // fetchGeneralConfig returns the committed general.yaml and the path it was found at. Without a
 // terminal, the repository and folder must come from the flags.
-func fetchGeneralConfig(ctx context.Context, source KubeAidConfigSource) (content []byte, found string, err error) {
+func (r *Recovery) fetchGeneralConfig(ctx context.Context, source KubeAidConfigSource) (content []byte, found string, err error) {
 	terminal := stdinIsTerminal()
 	if terminal {
 		if source, err = askSourceFn(source, ""); err != nil {
@@ -130,10 +173,15 @@ func fetchGeneralConfig(ctx context.Context, source KubeAidConfigSource) (conten
 			globals.ConfigsDirectory, constants.FlagNameKubeAidConfigURL, constants.FlagNameKubeAidConfigFolder)
 	}
 
-	repo, err := openConfigRepoFn(ctx, source.RepoURL)
+	var repo configRepo
+	progress.While(os.Stderr, "Fetching general.yaml from kubeaid-config", func() {
+		repo, err = openConfigRepoFn(ctx, source.RepoURL)
+	})
 	if err != nil {
 		return nil, "", fmt.Errorf("reading %s: %w", source.RepoURL, err)
 	}
+
+	r.repo = repo
 
 	for {
 		content, found, err := committedGeneralConfig(repo, source.Folder)
@@ -182,19 +230,24 @@ func notFoundInRepoMessage(source KubeAidConfigSource, folders []string) string 
 	return message + ". Folders that have one: " + strings.Join(folders, ", ")
 }
 
+// sourceDescription is the text above the questions: problem, or else what recover fetches, and what
+// it doesn't.
+func sourceDescription(problem string) string {
+	description := cmp.Or(problem, "Recover fetches the copy bootstrap committed to kubeaid-config.")
+	if _, err := os.Stat(globals.SecretsConfigFilePath()); !errors.Is(err, fs.ErrNotExist) {
+		return description
+	}
+	return description + "\nYou also need your copy of secrets.yaml, or its values. Recover asks for them next."
+}
+
 // askSource asks for the repository and folder, filled in with what's known. problem, when set,
 // says why it asks again.
 func askSource(source KubeAidConfigSource, problem string) (KubeAidConfigSource, error) {
-	description := "Recover fetches the copy bootstrap committed to kubeaid-config."
-	if problem != "" {
-		description = problem
-	}
-
 	err := ui.NewForm(
 		huh.NewGroup(
 			huh.NewNote().
 				Title(fmt.Sprintf("No general.yaml for %s here. Fetch it from kubeaid-config?", clusterLabel(source))).
-				Description(description),
+				Description(sourceDescription(problem)),
 			huh.NewInput().
 				Title("Repository").
 				Value(&source.RepoURL).
@@ -225,22 +278,6 @@ func requireValue(what string) func(string) error {
 		}
 		return nil
 	}
-}
-
-// checkSecretsConfig stops when secrets.yaml is missing: recover never makes up the secrets
-// bootstrap generated, because new ones wouldn't match the restored data.
-func checkSecretsConfig() error {
-	secretsPath := globals.SecretsConfigFilePath()
-	_, err := os.Stat(secretsPath)
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("checking %s: %w", secretsPath, err)
-	}
-	return fmt.Errorf("%s is missing: put your copy of the cluster's secrets.yaml there "+
-		"(from your password store), then run recover again. Recover can't make up the secrets "+
-		"bootstrap generated: new ones wouldn't match the restored data", secretsPath)
 }
 
 // gitRepo is kubeaid-config's newest commit on its default branch, held in memory.
@@ -292,6 +329,34 @@ func openConfigRepo(ctx context.Context, repoURL string) (configRepo, error) {
 		return nil, err
 	}
 
+	return cloneConfigRepo(ctx, repoURL, auth)
+}
+
+// openOwnConfigRepo is openConfigRepo with the login in the parsed general.yaml.
+func openOwnConfigRepo(ctx context.Context, repoURL string) (configRepo, error) {
+	endpoint, err := transport.NewEndpoint(repoURL)
+	if err != nil {
+		return nil, fmt.Errorf("parsing %s: %w", repoURL, err)
+	}
+	if endpoint.Protocol != "ssh" {
+		return cloneConfigRepo(ctx, repoURL, nil)
+	}
+	// It writes a known_hosts file there.
+	if err := utils.InitTempDir(ctx); err != nil {
+		return nil, err
+	}
+	auth, err := git.GitAuthMethod(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return cloneConfigRepo(ctx, repoURL, auth)
+}
+
+func cloneConfigRepo(ctx context.Context, repoURL string, auth transport.AuthMethod) (configRepo, error) {
+	releaseTouch := func() {}
+	if _, usesAgent := auth.(*gossh.PublicKeysCallback); usesAgent {
+		releaseTouch = progress.FromCtx(ctx).RequestYubiKeyTouch("read " + repoShortName(repoURL))
+	}
 	repo, err := goGit.CloneContext(ctx, memory.NewStorage(), nil, &goGit.CloneOptions{
 		URL:          repoURL,
 		Auth:         auth,
@@ -299,6 +364,7 @@ func openConfigRepo(ctx context.Context, repoURL string) (configRepo, error) {
 		SingleBranch: true,
 		Tags:         goGit.NoTags,
 	})
+	releaseTouch()
 	if err != nil {
 		return nil, fmt.Errorf("cloning: %w", err)
 	}
@@ -316,6 +382,15 @@ func openConfigRepo(ctx context.Context, repoURL string) (configRepo, error) {
 		return nil, fmt.Errorf("reading commit %s: %w", head.Hash(), err)
 	}
 	return gitRepo{tree: tree}, nil
+}
+
+// repoShortName is "owner/repo", or the whole URL when it has another shape.
+func repoShortName(repoURL string) string {
+	parsed, err := repourl.Parse(repoURL)
+	if err != nil {
+		return repoURL
+	}
+	return parsed.Owner + "/" + parsed.Repository
 }
 
 func configRepoAuth(repoURL string) (transport.AuthMethod, error) {

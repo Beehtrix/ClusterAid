@@ -142,19 +142,7 @@ func (p *hetznerPrompter) RunCredentialsForm(cfg *PromptedConfig, detected *auto
 	// the operator sees the error inline and stays on the field
 	// instead of finding out later when the first server-ID lookup
 	// fails.
-	robotGroup := huh.NewGroup(
-		huh.NewInput().
-			Title("Robot username:").
-			Description(robotCredentialsHelp).
-			EchoMode(huh.EchoModePassword).
-			Value(&cfg.HetznerRobotUser).
-			Validate(nonEmpty),
-		huh.NewInput().
-			Title("Robot password:").
-			EchoMode(huh.EchoModePassword).
-			Value(&cfg.HetznerRobotPassword).
-			Validate(validateRobotCredentials(cfg)),
-	).WithHideFunc(func() bool {
+	robotGroup := huh.NewGroup(robotInputs(cfg)...).WithHideFunc(func() bool {
 		return cfg.HetznerMode != "bare-metal" && cfg.HetznerMode != "hybrid"
 	})
 
@@ -195,14 +183,7 @@ func (p *hetznerPrompter) RunCredentialsForm(cfg *PromptedConfig, detected *auto
 	// fresh runs don't generate a secrets.yaml that fails validation
 	// at the very next step. Earlier revision hid this group for
 	// bare-metal mode and quietly bricked the bootstrap.
-	apiTokenGroup := huh.NewGroup(
-		huh.NewInput().
-			Title("Cloud API token:").
-			Description(hcloudAPITokenHelp).
-			EchoMode(huh.EchoModePassword).
-			Value(&cfg.HetznerAPIToken).
-			Validate(nonEmpty),
-	)
+	apiTokenGroup := huh.NewGroup(hcloudTokenInput(cfg))
 
 	err := ui.NewForm(
 		huh.NewGroup(

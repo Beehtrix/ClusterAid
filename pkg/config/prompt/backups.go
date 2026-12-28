@@ -95,20 +95,14 @@ func runBackupsForm(cfg *PromptedConfig) error {
 }
 
 func bucketGroup(title string, answers *bucketAnswers) *huh.Group {
-	return huh.NewGroup(
+	return huh.NewGroup(append([]huh.Field{
 		huh.NewInput().
 			Title("Endpoint").
 			Description("The S3 store's URL. Leave it empty for AWS.").
 			Value(&answers.endpoint).
 			Validate(ObjectStoreEndpoint),
 		huh.NewInput().Title("Bucket").Value(&answers.bucket).Validate(NonEmpty),
-		huh.NewInput().Title("Access key ID").Value(&answers.accessKeyID).Validate(NonEmpty),
-		huh.NewInput().
-			Title("Secret access key").
-			EchoMode(huh.EchoModePassword).
-			Value(&answers.secretAccessKey).
-			Validate(NonEmpty),
-	).Title(title)
+	}, s3KeyInputs(&answers.accessKeyID, &answers.secretAccessKey)...)...).Title(title)
 }
 
 func databaseBucketAnswers(disasterRecovery *render.DisasterRecovery) bucketAnswers {

@@ -49,7 +49,7 @@ type RecoverClusterArgs struct {
 }
 
 var (
-	readSealedSecretsKeyBackupsFn = readSealedSecretsKeyBackups
+	readSealedSecretsKeyBackupsFn = ReadSealedSecretsKeyBackups
 	bootstrapClusterFn            = BootstrapCluster
 	restoreDisksFn                = kubernetes.RestoreDisks
 	takeDatabaseInventoryFn       = func(ctx context.Context) ([]databaseInventory, error) {
@@ -415,10 +415,10 @@ func disasterRecoveryConfigRefusal() string {
 	return ""
 }
 
-// readSealedSecretsKeyBackups reads the key backups the sealed-secrets backup CronJob wrote, the
+// ReadSealedSecretsKeyBackups reads the key backups the sealed-secrets backup CronJob wrote, the
 // top-level *.gz objects of the sealed-secrets bucket, into memory. Each holds Secrets, one per
 // sealed-secrets key. They're never written to a file.
-func readSealedSecretsKeyBackups(ctx context.Context) ([]kubernetes.SealedSecretsKeyBackup, error) {
+func ReadSealedSecretsKeyBackups(ctx context.Context) ([]kubernetes.SealedSecretsKeyBackup, error) {
 	bucket := config.ParsedGeneralConfig.Cloud.DisasterRecovery.SealedSecretsBackups.BucketName
 
 	objects, err := readTopLevelGzipped(ctx, bucket)

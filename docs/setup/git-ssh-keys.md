@@ -191,7 +191,8 @@ any of them.
 
 With a YubiKey, expect a touch request each time clusteraid clones, fetches,
 pushes or checks push access, depending on the key's touch policy. While it
-waits, clusteraid prints `👉 Tap YubiKey to …`. It does this for OpenPGP-card
+waits, clusteraid prints `👉 Tap YubiKey to …`, or `👉 Touch your YubiKey if it
+blinks, to …`. It does this for OpenPGP-card
 keys served by gpg-agent (`cardno:` in `ssh-add -l`) and for FIDO2 keys
 (`sk-ssh-ed25519` or `sk-ecdsa`).
 

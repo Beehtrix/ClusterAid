@@ -120,8 +120,8 @@ func StepHeader(step, total int, title string) string {
 // current wait.
 //
 // A zero-value Bar{} (returned by FromCtx for contexts with no bar
-// attached) is silently a no-op — every method nil-guards so test
-// code and library callers don't have to care.
+// attached) is silently a no-op, except for RequestYubiKeyTouch — every
+// method nil-guards so test code and library callers don't have to care.
 type Bar struct {
 	bar         *progressbar.ProgressBar
 	writer      *pausableWriter
@@ -245,8 +245,8 @@ func (b *Bar) leaveOutInputWait() {
 // loaded identity is hardware-backed (see needsTouch). False when there's
 // no agent, no identities, or only software-backed identities.
 //
-// Run once at Bar construction; the result is cached and re-used
-// by every RequestYubiKeyTouch call to avoid hammering the agent.
+// A Bar runs it once, at construction, and re-uses the result for every
+// RequestYubiKeyTouch call to avoid hammering the agent.
 func detectYubiKeyInAgent() bool {
 	sock := os.Getenv(constants.EnvNameSSHAuthSock)
 	if sock == "" {
@@ -504,13 +504,19 @@ func (b *Bar) InProgress(text string) (release func()) {
 // possible around the op — emitting other sub-steps in between
 // will cause the erase to target the wrong line.
 //
+// Without a bar, the line goes under While's line instead: see
+// touchWithoutBar.
+//
 // No-op (returns a no-op closure) when no YubiKey-backed identity
 // is loaded in the SSH agent — software-only agents never block
 // for a hardware touch. Card detection is cached at Bar
 // construction; plugging in the YubiKey mid-bootstrap won't be
 // picked up until next run.
 func (b *Bar) RequestYubiKeyTouch(reason string) (release func()) {
-	if b == nil || b.bar == nil || !b.hasYubiKey {
+	if b == nil || b.bar == nil {
+		return touchWithoutBar(reason)
+	}
+	if !b.hasYubiKey {
 		return func() {}
 	}
 	prevSubstep := b.lastSubstep

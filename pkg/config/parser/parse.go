@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"regexp"
@@ -31,117 +30,98 @@ import (
 	"github.com/Obmondo/clusteraid/pkg/utils/githubapp"
 )
 
-// ConfigFilesExist checks whether both general.yaml and secrets.yaml exist at the given path.
-func ConfigFilesExist(configsDirectory string) (bool, error) {
-	for _, p := range []string{
-		globals.GeneralConfigFilePath(),
-		globals.SecretsConfigFilePath(),
-	} {
-		if _, err := os.Stat(p); err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return false, nil
-			}
-			return false, fmt.Errorf("checking %s: %w", p, err)
-		}
+// ParseGeneralConfig reads general.yaml into config.ParsedGeneralConfig, and sets its defaults.
+func ParseGeneralConfig(ctx context.Context) {
+	var err error
+	config.GeneralConfigFileContents, err = os.ReadFile(globals.GeneralConfigFilePath())
+	assert.AssertConfigErrNil(ctx, err, "Failed reading general config file")
+
+	//nolint:musttag
+	err = yaml.Unmarshal([]byte(config.GeneralConfigFileContents), config.ParsedGeneralConfig)
+	assert.AssertConfigErrNil(ctx, withoutYAMLValues(err), "Failed unmarshalling general config")
+
+	// Set globals.CloudProviderName by detecting the underlying cloud-provider being used.
+	detectCloudProviderName()
+
+	// Before defaults.Set, so an unset per-group zfs.size inherits the top-level one, not 220.
+	hydrateHetznerZFSSizes()
+	// Same for a BYOH host's ssh.port, which would otherwise default to 22.
+	hydrateBYOHSSHPorts()
+
+	// Set defaults.
+	err = defaults.Set(config.ParsedGeneralConfig)
+	assert.AssertErrNil(ctx, err, "Failed setting defaults for parsed general config")
+
+	// Before anything can log in to GitHub.
+	if config.ParsedGeneralConfig.Git.DisableGitHubApp {
+		githubapp.Disable()
 	}
-	return true, nil
+
+	forks := &config.ParsedGeneralConfig.Forks
+
+	// When the user has not set the KubeAid Config directory name, default it to the cluster name.
+	// The KubeAid config files for the cluster will be generated in that directory.
+	if len(forks.KubeaidConfigFork.Directory) == 0 {
+		forks.KubeaidConfigFork.Directory = config.ParsedGeneralConfig.Cluster.Name
+	}
+
+	// Parse Git repository URLs, and store the result in the config.
+	// This will later come handy in a lot of places.
+	// Both URLs are required by the config schema (validate:"required").
+	forks.KubeaidFork.ParsedURL, err = git.ParseURL(forks.KubeaidFork.URL)
+	assert.AssertConfigErrNil(ctx, err, "Failed parsing the KubeAid repo URL")
+	forks.KubeaidConfigFork.ParsedURL, err = git.ParseURL(forks.KubeaidConfigFork.URL)
+	assert.AssertConfigErrNil(ctx, err, "Failed parsing the kubeaid-config repo URL")
+
+	// When the user has provided a custom CA certificate path,
+	// read and store the custom CA certificate in config.
+	hydrateCABundle(ctx)
+
+	// Read SSH keys from provided file paths, validate them and store them in config.
+	hydrateSSHKeyPairConfigs()
+
+	// Hydrate with Audit Logging options (if required).
+	hydrateWithAuditLoggingOptions()
+
+	// Default cluster.keycloak.realm from DNS when unset (uses
+	// publicsuffix). Validation of the typed block happens after
+	// defaults so error messages reference the user-visible value.
+	hydrateKeycloakDefaults()
+
+	// Default cluster.netbird.{stunDNS,turnDNS,turnUser} when
+	// unset. Renders into the netbird Secret consumed by NetBird
+	// Mgmt, Dashboard, and Coturn.
+	hydrateNetBirdDefaults()
+
+	// Default KubePrometheus version when not explicitly provided.
+	hydrateKubePrometheusVersion(ctx)
 }
 
-func ParseConfigFiles(ctx context.Context, configsDirectory string) {
-	var err error
+// ParseSecretsConfig reads secrets.yaml into config.ParsedSecretsConfig, connects to the cloud
+// provider with it, and validates both files. ParseGeneralConfig goes first.
+func ParseSecretsConfig(ctx context.Context) {
+	secretsConfigFileContents, err := os.ReadFile(globals.SecretsConfigFilePath())
+	assert.AssertConfigErrNil(ctx, err, "Failed reading secrets config file")
 
-	// Read contents of the general config file into ParsedGeneralConfig.
-	{
-		config.GeneralConfigFileContents, err = os.ReadFile(globals.GeneralConfigFilePath())
-		assert.AssertConfigErrNil(ctx, err, "Failed reading general config file")
+	err = yaml.Unmarshal([]byte(secretsConfigFileContents), config.ParsedSecretsConfig)
+	assert.AssertConfigErrNil(ctx, withoutYAMLValues(err), "Failed unmarshalling secrets config")
 
-		//nolint:musttag
-		err = yaml.Unmarshal([]byte(config.GeneralConfigFileContents), config.ParsedGeneralConfig)
-		assert.AssertConfigErrNil(ctx, withoutYAMLValues(err), "Failed unmarshalling general config")
+	// Any AWS credentials the config file didn't carry are retrieved from
+	// the files in ~/.aws. And we panic on failure.
 
-		// Set globals.CloudProviderName by detecting the underlying cloud-provider being used.
-		detectCloudProviderName()
-
-		// Before defaults.Set, so an unset per-group zfs.size inherits the top-level one, not 220.
-		hydrateHetznerZFSSizes()
-		// Same for a BYOH host's ssh.port, which would otherwise default to 22.
-		hydrateBYOHSSHPorts()
-
-		// Set defaults.
-		err = defaults.Set(config.ParsedGeneralConfig)
-		assert.AssertErrNil(ctx, err, "Failed setting defaults for parsed general config")
-
-		// Before anything can log in to GitHub.
-		if config.ParsedGeneralConfig.Git.DisableGitHubApp {
-			githubapp.Disable()
-		}
-
-		forks := &config.ParsedGeneralConfig.Forks
-
-		// When the user has not set the KubeAid Config directory name, default it to the cluster name.
-		// The KubeAid config files for the cluster will be generated in that directory.
-		if len(forks.KubeaidConfigFork.Directory) == 0 {
-			forks.KubeaidConfigFork.Directory = config.ParsedGeneralConfig.Cluster.Name
-		}
-
-		// Parse Git repository URLs, and store the result in the config.
-		// This will later come handy in a lot of places.
-		// Both URLs are required by the config schema (validate:"required").
-		forks.KubeaidFork.ParsedURL, err = git.ParseURL(forks.KubeaidFork.URL)
-		assert.AssertConfigErrNil(ctx, err, "Failed parsing the KubeAid repo URL")
-		forks.KubeaidConfigFork.ParsedURL, err = git.ParseURL(forks.KubeaidConfigFork.URL)
-		assert.AssertConfigErrNil(ctx, err, "Failed parsing the kubeaid-config repo URL")
-
-		// When the user has provided a custom CA certificate path,
-		// read and store the custom CA certificate in config.
-		hydrateCABundle(ctx)
-
-		// Read SSH keys from provided file paths, validate them and store them in config.
-		hydrateSSHKeyPairConfigs()
-
-		// Hydrate with Audit Logging options (if required).
-		hydrateWithAuditLoggingOptions()
-
-		// Default cluster.keycloak.realm from DNS when unset (uses
-		// publicsuffix). Validation of the typed block happens after
-		// defaults so error messages reference the user-visible value.
-		hydrateKeycloakDefaults()
-
-		// Default cluster.netbird.{stunDNS,turnDNS,turnUser} when
-		// unset. Renders into the netbird Secret consumed by NetBird
-		// Mgmt, Dashboard, and Coturn.
-		hydrateNetBirdDefaults()
-
-		// Default KubePrometheus version when not explicitly provided.
-		hydrateKubePrometheusVersion(ctx)
+	if globals.CloudProviderName == constants.CloudProviderAWS {
+		hydrateAWSCredentials(ctx)
 	}
 
-	// Read contents of the secrets config file into ParsedSecretsConfig.
-	// This needs to be done before reading the general config.
-	{
-		secretsConfigFileContents, err := os.ReadFile(globals.SecretsConfigFilePath())
-		assert.AssertConfigErrNil(ctx, err, "Failed reading secrets config file")
-
-		err = yaml.Unmarshal([]byte(secretsConfigFileContents), config.ParsedSecretsConfig)
-		assert.AssertConfigErrNil(ctx, withoutYAMLValues(err), "Failed unmarshalling secrets config")
-
-		// Any AWS credentials the config file didn't carry are retrieved from
-		// the files in ~/.aws. And we panic on failure.
-
-		if globals.CloudProviderName == constants.CloudProviderAWS {
-			hydrateAWSCredentials(ctx)
-		}
-
-		// Auto-generate any required-but-blank random secrets
-		// (NetBird keys/passwords, Keycloak admin password etc.)
-		// and persist them back into secrets.yaml. First run mints
-		// fresh values; re-runs are no-ops because the values are
-		// already filled in. See FillMissingSecrets for why
-		// in-secrets.yaml beats both in-cluster get-or-generate
-		// and a separate cache file.
-		err = FillMissingSecrets(ctx)
-		assert.AssertErrNil(ctx, err, "Failed filling missing secrets in secrets.yaml")
-	}
+	// Auto-generate any required-but-blank random secrets
+	// (NetBird keys/passwords, Keycloak admin password etc.)
+	// and persist them back into secrets.yaml. First run mints
+	// fresh values; re-runs are no-ops because the values are
+	// already filled in. See FillMissingSecrets for why
+	// in-secrets.yaml beats both in-cluster get-or-generate
+	// and a separate cache file.
+	err = FillMissingSecrets(ctx)
+	assert.AssertErrNil(ctx, err, "Failed filling missing secrets in secrets.yaml")
 
 	// Set globals.CloudProvider based on the underlying cloud-provider being used.
 	setCloudProvider(ctx)

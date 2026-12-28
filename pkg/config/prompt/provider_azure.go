@@ -285,17 +285,8 @@ func (p *azurePrompter) RunCredentialsForm(cfg *PromptedConfig, _ *autoDetectedC
 			Description("az account show --query id -o tsv").
 			Value(&cfg.AzureSubscriptionID).
 			Validate(nonEmpty),
-		huh.NewInput().
-			Title("Client ID:").
-			Description("appId from : az ad sp create-for-rbac --role Contributor \\\n  --scopes /subscriptions/<subscription-id>").
-			Value(&cfg.AzureClientID).
-			Validate(nonEmpty),
-		huh.NewInput().
-			Title("Client Secret:").
-			Description("password from the same az ad sp create-for-rbac output").
-			EchoMode(huh.EchoModePassword).
-			Value(&cfg.AzureClientSecret).
-			Validate(nonEmpty),
+		azureClientIDInput(cfg),
+		azureClientSecretInput(cfg),
 	)
 
 	selfManagedGroup := huh.NewGroup(
@@ -457,17 +448,8 @@ func promptAKSAccess(cfg *PromptedConfig) error {
 				Description("az account show --query id -o tsv").
 				Value(&cfg.AzureSubscriptionID).
 				Validate(nonEmpty),
-			huh.NewInput().
-				Title("Client ID:").
-				Description("appId from : az ad sp create-for-rbac --role Contributor \\\n  --scopes /subscriptions/<subscription-id>").
-				Value(&cfg.AzureClientID).
-				Validate(nonEmpty),
-			huh.NewInput().
-				Title("Client Secret:").
-				Description("password from the same az ad sp create-for-rbac output").
-				EchoMode(huh.EchoModePassword).
-				Value(&cfg.AzureClientSecret).
-				Validate(nonEmpty),
+			azureClientIDInput(cfg),
+			azureClientSecretInput(cfg),
 			huh.NewInput().
 				Title("Region (location):").
 				Description("az account list-locations -o table").

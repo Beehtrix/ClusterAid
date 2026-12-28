@@ -37,6 +37,10 @@ import (
 // from the mutated YAML so callers downstream see the freshly-
 // generated values.
 func FillMissingSecrets(ctx context.Context) error {
+	if NeverMakeUpSecrets {
+		return madeUpSecretsRefusal()
+	}
+
 	cluster := config.ParsedGeneralConfig.Cluster
 
 	wantNetBird := cluster.Type == constants.ClusterTypeVPN
