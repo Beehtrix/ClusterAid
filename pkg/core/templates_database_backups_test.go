@@ -188,8 +188,10 @@ func TestSealedSecretsKeyBackupWithStaticKeys(t *testing.T) {
 	tv := &TemplateValues{
 		ClusterConfig: config.ClusterConfig{Name: "demo-cluster"},
 		DisasterRecoveryConfig: &config.DisasterRecoveryConfig{
-			SealedSecretsBackupsBucketName: "demo-sealed-secrets",
-			SealedSecretsBackupsEndpoint:   testBackupsEndpoint,
+			SealedSecretsBackups: config.SealedSecretsBackupsConfig{
+				BucketName: "demo-sealed-secrets",
+				Endpoint:   testBackupsEndpoint,
+			},
 		},
 		SealedSecretsBackupKeys: &config.S3Credentials{AccessKeyID: "test-id", SecretAccessKey: "test-secret"},
 	}
@@ -249,7 +251,7 @@ func TestBackupSecretTemplateNames(t *testing.T) {
 
 	t.Run("sealed-secrets keys add their Secret", func(t *testing.T) {
 		useDisasterRecoveryConfig(t, constants.CloudProviderHetzner, vpnClusterWithManagedKeycloak(),
-			&config.DisasterRecoveryConfig{SealedSecretsBackupsBucketName: "demo-sealed-secrets"},
+			&config.DisasterRecoveryConfig{SealedSecretsBackups: config.SealedSecretsBackupsConfig{BucketName: "demo-sealed-secrets"}},
 			&config.DisasterRecoveryCredentials{
 				SealedSecretsBackups: &config.S3Credentials{AccessKeyID: "test-id", SecretAccessKey: "test-secret"},
 			})
@@ -277,7 +279,7 @@ func TestInitialBackups(t *testing.T) {
 
 	t.Run("AWS takes Velero only, without key backup keys", func(t *testing.T) {
 		useDisasterRecoveryConfig(t, constants.CloudProviderAWS, config.ClusterConfig{},
-			&config.DisasterRecoveryConfig{VeleroBackupsBucketName: "demo-velero"}, nil)
+			&config.DisasterRecoveryConfig{VeleroBackups: config.VeleroBackupsConfig{BucketName: "demo-velero"}}, nil)
 
 		assert.Equal(t, []string{"Velero backup"}, initialBackupDescriptions())
 	})
@@ -287,8 +289,8 @@ func TestInitialBackups(t *testing.T) {
 		credentials.SealedSecretsBackups = &config.S3Credentials{AccessKeyID: "test-id", SecretAccessKey: "test-secret"}
 		useDisasterRecoveryConfig(t, constants.CloudProviderHetzner, vpnClusterWithManagedKeycloak(),
 			&config.DisasterRecoveryConfig{
-				SealedSecretsBackupsBucketName: "demo-sealed-secrets",
-				DatabaseBackups:                &config.DatabaseBackupsConfig{BucketName: testBackupsBucket},
+				SealedSecretsBackups: config.SealedSecretsBackupsConfig{BucketName: "demo-sealed-secrets"},
+				DatabaseBackups:      &config.DatabaseBackupsConfig{BucketName: testBackupsBucket},
 			},
 			credentials)
 

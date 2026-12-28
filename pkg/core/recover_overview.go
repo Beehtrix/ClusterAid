@@ -168,7 +168,7 @@ func newRecoveryScope(
 		unread:        folder.data.unread,
 		oldServersOff: oldClusterChecked() && !config.UsingHetznerBareMetal(),
 		reinstalled:   reinstalledServers(),
-		volumes:       veleroEnabled() && config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackupsBucketName != "",
+		volumes:       veleroEnabled() && config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackups.BucketName != "",
 		velero:        folder.velero,
 	}
 }

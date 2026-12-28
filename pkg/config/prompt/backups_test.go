@@ -40,13 +40,13 @@ func TestBackupsAsked(t *testing.T) {
 
 func TestWithoutAskedBackups(t *testing.T) {
 	assert.Nil(t, withoutAskedBackups(nil))
-	assert.Nil(t, withoutAskedBackups(&render.DisasterRecovery{SealedSecretsBackupsBucketName: "demo-sealed-secrets"}))
+	assert.Nil(t, withoutAskedBackups(&render.DisasterRecovery{SealedSecretsBackups: render.SealedSecretsBackups{BucketName: "demo-sealed-secrets"}}))
 	assert.Equal(t,
-		&render.DisasterRecovery{VeleroBackupsBucketName: "demo-velero"},
+		&render.DisasterRecovery{VeleroBackups: render.VeleroBackups{BucketName: "demo-velero"}},
 		withoutAskedBackups(&render.DisasterRecovery{
-			VeleroBackupsBucketName:        "demo-velero",
-			SealedSecretsBackupsBucketName: "demo-sealed-secrets",
-			DatabaseBackups:                &render.DatabaseBackups{BucketName: testBackupsBucket},
+			VeleroBackups:        render.VeleroBackups{BucketName: "demo-velero"},
+			SealedSecretsBackups: render.SealedSecretsBackups{BucketName: "demo-sealed-secrets"},
+			DatabaseBackups:      &render.DatabaseBackups{BucketName: testBackupsBucket},
 		}),
 		"a Velero bucket set by hand stays")
 }
@@ -76,10 +76,12 @@ func TestApplyDatabaseBucketAnswersKeepsRevisions(t *testing.T) {
 // whole disaster-recovery block, and both buckets' keys, must come back out as they went in.
 func TestDisasterRecoveryRoundTrip(t *testing.T) {
 	disasterRecovery := &config.DisasterRecoveryConfig{
-		VeleroBackupsBucketName:        "demo-velero",
-		SealedSecretsBackupsBucketName: "demo-sealed-secrets",
-		SealedSecretsBackupsEndpoint:   testS3Endpoint,
-		SealedSecretsBackupsRegion:     "eu-central",
+		VeleroBackups: config.VeleroBackupsConfig{BucketName: "demo-velero"},
+		SealedSecretsBackups: config.SealedSecretsBackupsConfig{
+			BucketName: "demo-sealed-secrets",
+			Endpoint:   testS3Endpoint,
+			Region:     "eu-central",
+		},
 		DatabaseBackups: &config.DatabaseBackupsConfig{
 			Endpoint:   testS3Endpoint,
 			BucketName: testBackupsBucket,
@@ -154,4 +156,32 @@ func TestResumedConfigWithoutBackupsAsksTheStep(t *testing.T) {
 	cfg := defaultPromptedConfig(&autoDetectedConfig{})
 	require.NoError(t, loadExistingPromptedConfig(dir, cfg))
 	assert.False(t, completedPromptStateFromValues(cfg).Backups)
+}
+
+func TestResumeRewritesFlatBucketNamesAsBlocks(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "general.yaml"), []byte(`cloud:
+  hetzner:
+    mode: hcloud
+  disasterRecovery:
+    veleroBackupsBucketName: demo-velero
+    sealedSecretsBackupsBucketName: demo-sealed-secrets
+    sealedSecretsBackupsEndpoint: https://s3.example.com
+    sealedSecretsBackupsRegion: eu-central
+`), 0o600))
+
+	cfg := defaultPromptedConfig(&autoDetectedConfig{})
+	require.NoError(t, loadExistingPromptedConfig(dir, cfg))
+	general, _, err := Render(cfg)
+	require.NoError(t, err)
+
+	assert.Contains(t, string(general), `  disasterRecovery:
+    veleroBackups:
+      bucketName: "demo-velero"
+    sealedSecretsBackups:
+      bucketName: "demo-sealed-secrets"
+      endpoint: "https://s3.example.com"
+      region: "eu-central"
+`)
+	assert.NotContains(t, string(general), "BackupsBucketName")
 }

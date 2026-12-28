@@ -42,14 +42,25 @@ type ObmondoConfig struct {
 // secrets.yaml holds. It mirrors pkg/config's types, so a rerun of config generate keeps
 // the whole block, the parts it doesn't ask about included.
 type DisasterRecovery struct {
-	VeleroBackupsBucketName        string
-	SealedSecretsBackupsBucketName string
-	SealedSecretsBackupsEndpoint   string
-	SealedSecretsBackupsRegion     string
-	SealedSecretsBackupKeys        *S3Keys
+	VeleroBackups VeleroBackups
+
+	SealedSecretsBackups    SealedSecretsBackups
+	SealedSecretsBackupKeys *S3Keys
 
 	DatabaseBackups    *DatabaseBackups
 	DatabaseBackupKeys *S3Keys
+}
+
+// VeleroBackups is Velero's bucket.
+type VeleroBackups struct {
+	BucketName string
+}
+
+// SealedSecretsBackups is the bucket the sealed-secrets keys are backed up to.
+type SealedSecretsBackups struct {
+	BucketName string
+	Endpoint   string
+	Region     string
 }
 
 // DatabaseBackups is the bucket the databases ClusterAid sets up back up to.

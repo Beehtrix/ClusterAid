@@ -206,8 +206,25 @@ func TestIsSecretField(t *testing.T) {
 	assert.True(t, isSecretField("AdminPassword"))
 	assert.True(t, isSecretField("CloudflareAPIToken"))
 	assert.False(t, isSecretField("PrivateKeyFilePath"), "a path to a secret isn't a secret")
-	assert.False(t, isSecretField("SealedSecretsBackupsBucketName"))
+	assert.False(t, isSecretField("SealedSecretsBackups"), "a bucket isn't a secret")
+	assert.True(t, isSecretField("SealedSecretsBackupKeys"))
 	assert.False(t, isSecretField("Name"))
+}
+
+// The sealed-secrets bucket's name, endpoint and region stay readable in a report. Its keys don't.
+func TestKnownSecretsLeaveTheBackupBuckets(t *testing.T) {
+	previousSecrets, previousGeneral := config.ParsedSecretsConfig, config.ParsedGeneralConfig
+	t.Cleanup(func() { config.ParsedSecretsConfig, config.ParsedGeneralConfig = previousSecrets, previousGeneral })
+	config.ParsedGeneralConfig = &config.GeneralConfig{}
+	config.ParsedGeneralConfig.Cloud.DisasterRecovery = &config.DisasterRecoveryConfig{
+		SealedSecretsBackups: config.SealedSecretsBackupsConfig{BucketName: "demo-keys", Endpoint: "https://s3.example.com", Region: "eu-1"},
+	}
+	config.ParsedSecretsConfig = &config.SecretsConfig{DisasterRecovery: &config.DisasterRecoveryCredentials{
+		SealedSecretsBackups: &config.S3Credentials{AccessKeyID: "bucket-key-id", SecretAccessKey: "bucket-key-value"}, // betterleaks:allow
+	}}
+
+	assert.Equal(t, "demo-keys at https://s3.example.com in eu-1, [redacted] [redacted]",
+		redact("demo-keys at https://s3.example.com in eu-1, bucket-key-id bucket-key-value", knownSecrets()))
 }
 
 func TestKnownSecretsURLEncoded(t *testing.T) {

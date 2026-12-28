@@ -21,8 +21,8 @@ func TestAWSDisasterRecoveryValues(t *testing.T) {
 		AWSConfig:     &config.AWSConfig{Region: "eu-west-1"},
 		AWSAccountID:  "123456789012",
 		DisasterRecoveryConfig: &config.DisasterRecoveryConfig{
-			VeleroBackupsBucketName:        "demo-velero",
-			SealedSecretsBackupsBucketName: "demo-sealed-secrets",
+			VeleroBackups:        config.VeleroBackupsConfig{BucketName: "demo-velero"},
+			SealedSecretsBackups: config.SealedSecretsBackupsConfig{BucketName: "demo-sealed-secrets"},
 		},
 	}
 
@@ -96,7 +96,7 @@ func TestAzureDisasterRecoveryValues(t *testing.T) {
 		},
 		VeleroUAMIClientID: "11111111-1111-1111-1111-111111111111",
 		DisasterRecoveryConfig: &config.DisasterRecoveryConfig{
-			VeleroBackupsBucketName: "demo-velero",
+			VeleroBackups: config.VeleroBackupsConfig{BucketName: "demo-velero"},
 		},
 	}
 

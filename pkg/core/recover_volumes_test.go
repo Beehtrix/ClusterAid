@@ -172,7 +172,7 @@ func setUpVolumesTest(t *testing.T, backups ...kubernetes.VeleroBackup) (*[]stri
 	messages, bootstraps := setUpRecoverTest(t, constants.CloudProviderAWS)
 	useConfigRepo(t)
 	withDisasterRecovery(constants.OldestDatabaseRecoveryKubeAidVersion)
-	config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackupsBucketName = "demo-velero"
+	config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackups.BucketName = "demo-velero"
 	recordReadiness(t, "", nil)
 
 	useVeleroBackup(t, backups...)

@@ -45,7 +45,7 @@ var (
 
 // veleroBucket reaches the bucket the rebuilt cluster's Velero reads, with the cloud's own credentials.
 func veleroBucket(ctx context.Context, settings veleroSettings) (kubernetes.VeleroBucket, error) {
-	name := cmp.Or(settings.bucket, config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackupsBucketName)
+	name := cmp.Or(settings.bucket, config.ParsedGeneralConfig.Cloud.DisasterRecovery.VeleroBackups.BucketName)
 	prefix := strings.Trim(settings.prefix, "/")
 	if prefix != "" {
 		prefix += "/"

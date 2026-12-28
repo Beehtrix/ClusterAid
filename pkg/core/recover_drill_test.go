@@ -73,7 +73,7 @@ func useDrillConfig(t *testing.T) *config.GeneralConfig {
 	live.Cluster.ACMEDNS01 = &config.ACMEDNS01Config{Provider: "cloudflare", DNSZones: []string{"zone.example.com"}}
 	live.Cluster.NetBird.StunDNS = "stun.example.com"
 	live.Cluster.APIServer.ExtraArgs = map[string]string{"oidc-issuer-url": "https://keycloak.example.com/realms/demo"}
-	live.Cloud.DisasterRecovery.VeleroBackupsBucketName = "demo-velero"
+	live.Cloud.DisasterRecovery.VeleroBackups.BucketName = "demo-velero"
 	live.Cloud.Hetzner = &config.HetznerConfig{
 		Mode:   constants.HetznerModeHCloud,
 		HCloud: &config.HCloudConfig{Zone: "eu-central", ImageName: "ubuntu-24.04"},
