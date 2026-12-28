@@ -50,7 +50,8 @@ const usesPgDump = "true"
 
 const openSearchBackupJob = "opensearch-s3-snapshot-create"
 
-// sharedDumpFolder is where kubeaid-addons' Postgres dumps go when an app's values name no folder.
+// sharedDumpFolder is where kubeaid-addons before KubeAid 42.2.0 puts Postgres dumps when an app's values
+// name no folder.
 const sharedDumpFolder = "cnpg/logicalbackup/logical_backups/"
 
 // errNoSnapshotRepository is a bucket that holds no OpenSearch snapshots.

@@ -49,9 +49,9 @@ A rebuild loads MongoDB, OpenSearch, MariaDB, and a Postgres that has only dumps
 - A Job that's done isn't run again.
 - The operator makes MongoDB's users again, with new passwords. Users made by hand in MongoDB aren't restored, and neither are OpenSearch's.
 
-These stay listed, with the reason: dumps in Azure storage, another backup image than KubeAid's own, a Postgres job that dumps another server, a MariaDB that has only copies of its disk or a dump on a volume, two jobs that write to one folder (the default folder of kubeaid-addons is the same for every app), and an OpenSearch whose repository isn't named after its bucket. OpenSearch's default curator image can't be pulled any more, so its app must name another one.
+These stay listed, with the reason: dumps in Azure storage, another backup image than KubeAid's own, a Postgres job that dumps another server, a MariaDB that has only copies of its disk or a dump on a volume, two jobs that write to one folder (before KubeAid 42.2.0, the default folder of kubeaid-addons was the same for every app), and an OpenSearch whose repository isn't named after its bucket. Before KubeAid 42.2.0, OpenSearch's default curator image can't be pulled, so its app must name another one.
 
-The default Postgres dump job runs `pg_dumpall` as the app's user, who may not read the roles. That dump stops halfway and is uploaded anyway. The restore refuses it, because its end is missing. `usePgDump: true` makes a dump that works.
+Since KubeAid 42.2.0, the default Postgres dump job runs `pg_dump` on the app's own database. Before that it ran `pg_dumpall` as the app's user, who may not read the roles. That dump stops halfway, so the restore refuses it, because its end is missing. There, `usePgDump: true` makes a dump that works.
 
 ## Domains and DNS
 
