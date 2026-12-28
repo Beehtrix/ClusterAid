@@ -205,6 +205,7 @@ nothing they check.
 | `go-build` | `go build ./...` with CGO off |
 | `dependency-licenses` | `make check-licenses`, and uploads the license report |
 | `check-k8s-eol-fresh` | `make check-k8s-eol`. Allowed to fail (`continue-on-error`) |
+| `check-kubeaid-charts` | `make check-kubeaid-charts`: clusteraid's values render with the charts of the KubeAid release it is built against |
 | `check-generated-fresh` | `make check-generated` |
 | `govulncheck` | Known vulnerable functions in the release binaries |
 

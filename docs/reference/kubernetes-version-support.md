@@ -76,6 +76,7 @@ refused too, with what to do: use a newer clusteraid, or a KubeAid release it kn
 clone it: for a KubeAid other than the one clusteraid is built against, it warns that those weren't checked.
 `cluster recover` and `devenv create` only check that the KubeAid has the BYOH and kube-prometheus versions
 the cluster needs, so a Cluster API line this clusteraid doesn't know can't lock out a running cluster.
+`cluster recover` also refuses a KubeAid release older than `41.1.0`, as its Velero chart can't read the backups.
 
 A newer minor upstream has released but the provider can't install yet is listed under the table with the
 reason, like "1.38 isn't offered : k0s hasn't released 1.38 yet". Every reason that applies is listed. End-of-life dates come from
@@ -90,9 +91,12 @@ out a cluster that already runs.
 
 ### End-of-life versions
 
-The other commands (`upgrade`, `sync`, `status`, `recover`, `delete`, `test` and `devenv create`) only warn, so a
-cluster that has fallen behind can still be recovered, deleted, or upgraded one minor at a time. Before `v0.33.1`,
-every command refused an end-of-life version.
+The other commands (`upgrade`, `sync`, `status`, `recover`, `delete`, `test` and `devenv create`) only warn about a
+version that is past its end-of-life date. Before `v0.33.1`, every command refused one.
+
+That only helps within the supported range. Every command refuses a version below `v1.35` in `general.yaml`, so this
+clusteraid can't recover, sync or delete a cluster that is still on one. In December 2026 no supported version is past
+its date: `v1.35` is the first, on 2027-02-28.
 
 ## Per provider and component
 

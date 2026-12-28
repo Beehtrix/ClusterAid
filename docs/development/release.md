@@ -36,7 +36,7 @@ A tag with a suffix, like `vX.Y.Z-rc.N`, is published as a pre-release on GitHub
 
 `cog` reads `cog.toml` and runs:
 
-1. Pre-bump hooks: `make run-generators` rebuilds the generated files, then `sed` updates the version pin in `flake.nix`. The `nix-update` step that refreshes `vendorHash` is commented out because it takes a few minutes; enable it when installing with Nix has to work for that release.
+1. Pre-bump hooks: `make run-generators` rebuilds the generated files. `make check-k8s-eol` stops the release if the built-in Kubernetes end-of-life data, K3s images or compatibility data are out of date: commit what it refreshed, then bump again. Then `sed` updates the version pin in `flake.nix`. The `nix-update` step that refreshes `vendorHash` is commented out because it takes a few minutes; enable it when installing with Nix has to work for that release.
 
 2. Bump: writes the new version into `CHANGELOG.md`, creates the release commit (`chore(version): vX.Y.Z`), and creates the tag `vX.Y.Z`.
 
