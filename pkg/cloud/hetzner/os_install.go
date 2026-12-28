@@ -107,9 +107,13 @@ func (h *Hetzner) bootHBMSIntoRescue(
 		return nil
 	}
 
-	// Servers join the vSwitch at the end of a bootstrap's infrastructure phase. So
-	// this may well be a running node, whose host firewall blocks public SSH : never
-	// reset that.
+	// Do not reset a server that is possibly a live node of this cluster.
+	//
+	// A live node has these two properties after a full bootstrap :
+	//   1. It is on the vSwitch.
+	//   2. It does not accept SSH on its public IP, because the host firewall blocks it.
+	//
+	// We know that (2) is true for this server. Thus, examine (1).
 	if _, onVSwitch := vSwitchServers[host.ServerID]; onVSwitch {
 		return fmt.Errorf("server %s (%s) is already on the cluster's vSwitch, but isn't reachable over SSH; "+
 			"not resetting it, as it may be a running node behind the host firewall. "+
