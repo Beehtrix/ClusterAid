@@ -27,6 +27,7 @@ import (
 	"github.com/Obmondo/clusteraid/pkg/utils"
 	"github.com/Obmondo/clusteraid/pkg/utils/assert"
 	"github.com/Obmondo/clusteraid/pkg/utils/git"
+	"github.com/Obmondo/clusteraid/pkg/utils/hostkey"
 	"github.com/Obmondo/clusteraid/pkg/utils/kubernetes"
 	"github.com/Obmondo/clusteraid/pkg/utils/logger"
 	"github.com/Obmondo/clusteraid/pkg/utils/progress"
@@ -323,7 +324,7 @@ func sshIntoBareMetalHost(
 		sshAddresses = append(sshAddresses, *host.PrivateAddress)
 	}
 
-	sshPort := bareMetalConfig.SSH.Port
+	sshPort := bareMetalConfig.SSH.PortFor(host.SSH)
 	privateKey := ""
 	switch {
 	case (host.SSH != nil) && (host.SSH.SSHKeyPairConfig != nil):
@@ -331,11 +332,8 @@ func sshIntoBareMetalHost(
 	case bareMetalConfig.SSH.SSHKeyPairConfig != nil:
 		privateKey = bareMetalConfig.SSH.PrivateKey
 	}
-	if (host.SSH != nil) && (host.SSH.Port != 0) {
-		sshPort = host.SSH.Port
-	}
 
-	var connection executor.Interface
+	var problems []error
 	for _, address := range sshAddresses {
 		ctxWithAddress := logger.AppendSlogAttributesToCtx(ctx, []slog.Attr{
 			slog.String("address", address),
@@ -344,7 +342,7 @@ func sshIntoBareMetalHost(
 		opts := kubeonessh.Opts{
 			Context:    ctxWithAddress,
 			Hostname:   address,
-			Port:       int(sshPort),
+			Port:       sshPort,
 			Username:   "root",
 			PrivateKey: []byte(privateKey),
 			Timeout:    10 * time.Second,
@@ -354,10 +352,15 @@ func sshIntoBareMetalHost(
 		}
 
 		var err error
-		connection, err = kubeonessh.NewConnection(connector, opts)
+		opts.HostPublicKey, err = hostkey.Verify(ctxWithAddress, bareMetalConfig.SSH.KnownHostsFor(host.SSH), address, sshPort)
 		if err == nil {
-			return connection
+			connection, dialErr := kubeonessh.NewConnection(connector, opts)
+			if dialErr == nil {
+				return connection
+			}
+			err = dialErr
 		}
+		problems = append(problems, err)
 		slog.WarnContext(
 			ctxWithAddress, "SSH connection failed, trying next address",
 			logger.Error(err),
@@ -366,7 +369,7 @@ func sshIntoBareMetalHost(
 
 	assert.Assert(
 		ctx, false,
-		fmt.Sprintf("Failed to SSH into Bare Metal host %s", bareMetalHostAddress(host)),
+		fmt.Sprintf("Failed to SSH into Bare Metal host %s: %v", bareMetalHostAddress(host), errors.Join(problems...)),
 	)
 	return nil
 }

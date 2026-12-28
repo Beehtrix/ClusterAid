@@ -4,75 +4,20 @@
 package prompt
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/Obmondo/clusteraid/pkg/utils/hostkey"
 )
 
-// errKeyCaptured is a sentinel returned from the host-key callback
-// once we've recorded the key — short-circuits ssh.Dial before it
-// reaches authentication (which would otherwise fail or, with an
-// SSH agent loaded, prompt for a YubiKey touch on what should be a
-// no-op probe).
-var errKeyCaptured = errors.New("host key captured")
-
-// scanSSHHostKey opens a TCP/SSH handshake to host:port, captures
-// the server's offered host key, and formats it as a known_hosts
-// line. Pure-Go equivalent of `ssh-keyscan -p <port> <host>`.
-//
-// Returns the formatted line ready to drop into a known_hosts file
-// or YAML's git.knownHosts list. Returns an error when the TCP
-// dial or SSH handshake itself fails — host unreachable, port
-// closed, etc. — so the prompt can warn the operator and leave
-// git.knownHosts empty for them to populate by hand later.
-func scanSSHHostKey(host string, port int) (string, error) {
-	var captured ssh.PublicKey
-	cfg := &ssh.ClientConfig{
-		// User is required by ssh.Dial but never used — handshake
-		// aborts in HostKeyCallback before auth runs.
-		User: "git",
-		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			captured = key
-			return errKeyCaptured
-		},
-		Timeout: 10 * time.Second,
-	}
-
-	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	conn, err := ssh.Dial("tcp", addr, cfg)
-	if conn != nil {
-		_ = conn.Close()
-	}
-	// If we captured the key, the error is our own sentinel
-	// (wrapped by the ssh stack) — ignore it and report success.
-	if captured != nil {
-		return formatKnownHostsLine(host, port, captured), nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("ssh handshake to %s: %w", addr, err)
-	}
-	return "", fmt.Errorf("no host key captured from %s", addr)
-}
-
-// formatKnownHostsLine renders a single known_hosts-style entry.
-// Default port (22) → bare hostname; non-default port → "[host]:port"
-// per the OpenSSH known_hosts(5) escaping rules.
-func formatKnownHostsLine(host string, port int, key ssh.PublicKey) string {
-	hostField := host
-	if port != 22 {
-		hostField = fmt.Sprintf("[%s]:%d", host, port)
-	}
-	return fmt.Sprintf(
-		"%s %s",
-		hostField,
-		strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))),
-	)
-}
+// Tests replace it.
+var scanHostKey = hostkey.Scan
 
 // commonGitHosts is the set of hosts whose SSH server keys are
 // already shipped in the embedded pkg/utils/git/templates/known_hosts
@@ -119,13 +64,13 @@ func populateGitKnownHosts(cfg *PromptedConfig) {
 		}
 		seen[dedupeKey] = true
 
-		line, err := scanSSHHostKey(host, port)
+		key, err := scanHostKey(context.Background(), host, port)
 		if err != nil {
 			fmt.Printf("  ⚠ Could not fetch SSH host key for %s: %v\n", dedupeKey, err)
 			fmt.Printf("    Add the line manually to git.knownHosts in general.yaml.\n")
 			continue
 		}
-		cfg.GitKnownHosts = append(cfg.GitKnownHosts, line)
+		cfg.GitKnownHosts = append(cfg.GitKnownHosts, hostkey.Line(host, port, key))
 		fmt.Printf("  Captured SSH host key for %s\n", dedupeKey)
 	}
 }
@@ -167,4 +112,44 @@ func parseHostPortFromGitURL(rawURL string) (host string, port int, err error) {
 		return rest[:colon], 22, nil
 	}
 	return "", 0, fmt.Errorf("unrecognized git URL form: %q", rawURL)
+}
+
+// addServerKnownHosts reads the SSH host key of each server that isn't in the known hosts yet, adds its
+// line, and shows the fingerprints for the operator to compare. A server that doesn't answer only gets
+// a warning: it can be added by hand.
+func addServerKnownHosts(cfg *PromptedConfig) {
+	port, err := strconv.Atoi(cfg.BareMetalSSHPort)
+	if err != nil {
+		return
+	}
+
+	var added, missed []string
+	for _, address := range slices.Concat(cfg.BareMetalControlPlaneHosts, cfg.BareMetalWorkerHosts) {
+		if known, err := hostkey.KnownKey(cfg.BareMetalKnownHosts, address, port); err == nil && known != nil {
+			continue
+		}
+		key, err := scanHostKey(context.Background(), address, port)
+		if err != nil {
+			missed = append(missed, fmt.Sprintf("    %s: %v", address, err))
+			continue
+		}
+		cfg.BareMetalKnownHosts = append(cfg.BareMetalKnownHosts, hostkey.Line(address, port, key))
+		added = append(added, fmt.Sprintf("    %-20s %s", address, ssh.FingerprintSHA256(key)))
+	}
+
+	if len(added) > 0 {
+		fmt.Println("  Saved the SSH host keys of your servers. Compare them if you want to be sure:")
+		for _, line := range added {
+			fmt.Println(line)
+		}
+		fmt.Println("  On a server, this shows its keys: cat /etc/ssh/ssh_host_*_key.pub | ssh-keygen -lf -")
+	}
+	if len(missed) > 0 {
+		fmt.Println("  ⚠ Couldn't read the SSH host key of:")
+		for _, line := range missed {
+			fmt.Println(line)
+		}
+		fmt.Printf("    Before the bootstrap, add the output of `ssh-keyscan -p %d <address>` to knownHosts,\n", port)
+		fmt.Println("    under the provider's ssh in general.yaml.")
+	}
 }

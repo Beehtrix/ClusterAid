@@ -356,11 +356,15 @@ func TestControlPlaneScreens(t *testing.T) {
 	picked := 0
 	assertFitsScreen(t, focusedView(restoreNodeQuestion(w.nodes[:2], &picked)))
 
+	// A server's name is the cluster's with an ending from Cluster API.
+	const fingerprint = "SHA256:nHtskNxJ2mUUz2Hx8Fj8RMgOWlla93aQ+ieGUCzuvKs"
+	w.nodes[0].name, w.nodes[0].fingerprint = "production-control-plane-x7k2p", fingerprint
 	restore := newEtcdRestore(etcdRestorePlan{ID: "1", At: time.Unix(1796466060, 0).UTC()}, w.nodes[0], w.nodes)
 	plan := strings.Join(restore.planLines(w.nodes, time.Unix(1796470000, 0)), "\n")
 	t.Log("\n" + plan)
 	assert.Contains(t, plan, "You lose")
 	assert.Contains(t, plan, "Keep off")
+	assert.Contains(t, plan, fingerprint)
 	assertFitsScreen(t, plan)
 
 	keys := config.S3Credentials{}

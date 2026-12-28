@@ -383,6 +383,21 @@ func mustStayOff(nodes []*controlPlaneNode) []string {
 	return nodeNames(nodes, func(n *controlPlaneNode) bool { return n.shell == nil })
 }
 
+// serverKeyLines shows the SSH host key of each server the restore works on: it copies the cluster's
+// secrets there, and nothing but the operator can tell that they're the right servers.
+func serverKeyLines(nodes []*controlPlaneNode) []string {
+	var lines []string
+	for _, node := range nodes {
+		if node.usable() && node.fingerprint != "" {
+			lines = append(lines, "  "+node.name, "    "+node.fingerprint)
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	return slices.Concat([]string{"", "The servers' SSH host keys, to compare if you want to be sure:"}, lines)
+}
+
 func (r *etcdRestore) planLines(nodes []*controlPlaneNode, now time.Time) []string {
 	field := func(label, value string) string { return inPlaceField(11, label, value) }
 	lines := []string{
@@ -400,7 +415,7 @@ func (r *etcdRestore) planLines(nodes []*controlPlaneNode, now time.Time) []stri
 	if off := mustStayOff(nodes); len(off) > 0 {
 		lines = append(lines, field("Keep off", ui.Warning(joinNames(off)+": old members that start again could bring the old cluster back")))
 	}
-	return lines
+	return append(lines, serverKeyLines(nodes)...)
 }
 
 // stoppedReport says what state a restore that failed left, and what to do.

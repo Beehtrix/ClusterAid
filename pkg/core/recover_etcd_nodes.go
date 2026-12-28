@@ -78,6 +78,8 @@ type controlPlaneNode struct {
 
 	// shell is nil when the server doesn't answer over SSH.
 	shell nodeShell
+	// fingerprint is of the SSH host key the server answered with.
+	fingerprint string
 
 	// etcd is nil when the disk doesn't hold what a control-plane node needs.
 	etcd   *etcdMember
@@ -129,7 +131,7 @@ func controlPlaneNodes(ctx context.Context) ([]*controlPlaneNode, error) {
 			slog.WarnContext(ctx, "Couldn't connect to a control-plane server", slog.String("server", server.Name), logger.Error(err))
 			continue
 		}
-		node.shell = sshNodeShell{connection}
+		node.shell, node.fingerprint = sshNodeShell{connection}, connection.Fingerprint
 	}
 	return nodes, nil
 }

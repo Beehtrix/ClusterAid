@@ -16,6 +16,7 @@ import (
 	kubeonessh "k8c.io/kubeone/pkg/ssh"
 
 	"github.com/Obmondo/clusteraid/pkg/constants"
+	"github.com/Obmondo/clusteraid/pkg/utils/hostkey"
 )
 
 // session runs commands on a host.
@@ -32,13 +33,20 @@ type dialFunc func(ctx context.Context, h host) (session, error)
 const sshTimeout = 10 * time.Second
 
 func dialSSH(ctx context.Context, h host) (session, error) {
+	hostKey, err := hostkey.Verify(ctx, h.knownHosts, h.address, h.sshPort)
+	if err != nil {
+		return nil, err
+	}
+
 	opts := kubeonessh.Opts{
 		Context:    ctx,
 		Hostname:   h.address,
-		Port:       int(h.sshPort),
+		Port:       h.sshPort,
 		Username:   "root",
 		PrivateKey: []byte(h.privateKey),
 		Timeout:    sshTimeout,
+
+		HostPublicKey: hostKey,
 	}
 	if h.privateKey == "" {
 		opts.AgentSocket = os.Getenv(constants.EnvNameSSHAuthSock)

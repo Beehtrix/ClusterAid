@@ -26,6 +26,10 @@ controlPlane:
       sshPrivateKeyFile: {{ $.BareMetalConfig.SSH.PrivateKeyFilePath }}
       {{- end }}
 
+      {{- with $.BareMetalConfig.SSHHostPublicKey $host }}
+      sshHostPublicKey: {{ . }}
+      {{- end }}
+
       {{- if $host.PublicAddress }}
       publicAddress: {{ $host.PublicAddress }}
       {{- end }}
@@ -79,6 +83,10 @@ staticWorkers:
       sshPrivateKeyFile: {{ $host.SSH.PrivateKeyFilePath }}
       {{- else if and ($.BareMetalConfig.SSH) ($.BareMetalConfig.SSH.SSHKeyPairConfig) }}
       sshPrivateKeyFile: {{ $.BareMetalConfig.SSH.PrivateKeyFilePath }}
+      {{- end }}
+
+      {{- with $.BareMetalConfig.SSHHostPublicKey $host }}
+      sshHostPublicKey: {{ . }}
       {{- end }}
 
       {{- if $host.PublicAddress }}

@@ -20,7 +20,7 @@ It refuses while etcd still has quorum. Replace the broken node instead.
 ## What it does
 
 1. Checks every control-plane node over SSH. One that runs but doesn't answer has to be powered off first.
-2. Asks for the snapshot, newest first, and the node to restore on. Nothing changes until you type the cluster's name.
+2. Asks for the snapshot, newest first, and the node to restore on. Nothing changes until you type the cluster's name. The plan shows the SSH host key of each server, because the snapshot holds the cluster's secrets. To compare one, open the server's console in Hetzner and run `cat /etc/ssh/ssh_host_*_key.pub | ssh-keygen -lf -`.
 3. Builds the restored data next to the old data, so a snapshot that doesn't restore is found out before anything stops.
 4. Stops etcd and the API server on every control-plane node, and only then puts the restored data in place. The old data moves to `/var/lib/etcd.before-restore-<time>`.
 5. Starts etcd on the first node. The other nodes join it empty and copy its data.

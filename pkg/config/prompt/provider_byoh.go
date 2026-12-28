@@ -71,6 +71,7 @@ func (p *byohPrompter) RunCredentialsForm(cfg *PromptedConfig, _ *autoDetectedCo
 		}
 		phase = next
 	}
+	addServerKnownHosts(cfg)
 	return nil
 }
 

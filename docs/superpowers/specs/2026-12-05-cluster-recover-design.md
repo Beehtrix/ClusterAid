@@ -731,8 +731,8 @@ Task numbers match the session task list.
   - AWS: the instance profiles of the capi-cluster chart as values. Today every cluster in an account uses `nodes.cluster-api-provider-aws.sigs.k8s.io`, and the live cluster's Velero and key backup roles trust that role, so the copy could write to the live buckets. The copy also needs the EBS CSI driver, which self-managed AWS clusters don't get.
   - Azure: a name per cluster for the Contributor role assignment in the workload identity composition. Today its ID is fixed in the whole subscription, and setting a cluster up deletes the assignment and makes it again. A copy would take the live cluster's access to Azure away.
 
-- **Check who answers (2026-12-27).** Two connections don't check the other side yet:
-  - SSH to the servers, everywhere in ClusterAid: host keys aren't compared with known ones. In "control plane lost" this matters most, because the snapshot holds every Secret. The fix is one change for every SSH connection.
+- **Check who answers (2026-12-28).** Some connections don't check the other side yet:
+  - SSH to a Hetzner server ClusterAid has just made or restarted into the rescue system: it has a new host key, and the first connection trusts it. In "control plane lost" the plan shows each server's fingerprint before the confirm, and only that key is accepted. Bare metal and BYOH servers have to be in `knownHosts`.
   - MariaDB's dump job connects without TLS, and the restore does the same with the same login. KubeAid's job needs TLS first, then the restore can follow.
 
 ## My calls (correct any)

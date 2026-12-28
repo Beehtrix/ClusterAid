@@ -24,8 +24,9 @@ type host struct {
 	privateAddress string
 	pool           string
 
-	sshPort    uint
+	sshPort    int
 	privateKey string
+	knownHosts []string
 }
 
 // hosts lists every host in the BYOH config, control plane first, with the SSH settings that
@@ -33,18 +34,14 @@ type host struct {
 func hosts(byohConfig *config.BYOHConfig) []host {
 	resolve := func(h *config.BYOHHost, pool string) host {
 		resolved := host{
-			address: h.Address, privateAddress: h.PrivateAddress, pool: pool, sshPort: byohConfig.SSH.Port,
+			address: h.Address, privateAddress: h.PrivateAddress, pool: pool,
+			sshPort: byohConfig.SSH.PortFor(h.SSH), knownHosts: byohConfig.SSH.KnownHostsFor(h.SSH),
 		}
 		if byohConfig.SSH.SSHKeyPairConfig != nil {
 			resolved.privateKey = byohConfig.SSH.PrivateKey
 		}
-		if h.SSH != nil {
-			if h.SSH.Port != 0 {
-				resolved.sshPort = h.SSH.Port
-			}
-			if h.SSH.SSHKeyPairConfig != nil {
-				resolved.privateKey = h.SSH.PrivateKey
-			}
+		if h.SSH != nil && h.SSH.SSHKeyPairConfig != nil {
+			resolved.privateKey = h.SSH.PrivateKey
 		}
 		return resolved
 	}

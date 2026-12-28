@@ -37,6 +37,7 @@ import (
 	"github.com/Obmondo/clusteraid/pkg/globals"
 	repourl "github.com/Obmondo/clusteraid/pkg/repository/url"
 	"github.com/Obmondo/clusteraid/pkg/utils"
+	"github.com/Obmondo/clusteraid/pkg/utils/hostkey"
 	"github.com/Obmondo/clusteraid/pkg/utils/logger"
 	"github.com/Obmondo/clusteraid/pkg/utils/ui"
 )
@@ -161,7 +162,8 @@ func validateConfigFields(
 			return validateSeparateGitKeys(ctx, generalConfig.Git, generalConfig.Cluster.ArgoCD.DeployKeys.KubeaidConfig)
 		},
 		func() error { return validateAdditionalUsers(generalConfig.Cluster.AdditionalUsers) },
-		func() error { return validateKnownHostsEntries(ctx, generalConfig.Git.KnownHosts) },
+		func() error { return validateKnownHostsEntries(ctx, "git.knownHosts", generalConfig.Git.KnownHosts) },
+		func() error { return validateServerKnownHosts(ctx, generalConfig.Cloud) },
 		func() error { return validateObmondoMonitoring(generalConfig.Obmondo, stat) },
 		func() error { return validateACMEDNS01(generalConfig.Cluster, secretsConfig.ACME) },
 		func() error {
@@ -962,6 +964,10 @@ func ValidateBareMetalServerPreRequisites(ctx context.Context) error {
 
 	connector := kubeonessh.NewConnector(ctx)
 
+	if err := checkBareMetalHostKeys(ctx, allBareMetalHosts()); err != nil {
+		return err
+	}
+
 	for _, host := range allBareMetalHosts() {
 		if err := validateBareMetalServer(ctx, host, connector); err != nil {
 			return fmt.Errorf("server %s : %w", bareMetalHostDisplayAddress(host), err)
@@ -970,10 +976,36 @@ func ValidateBareMetalServerPreRequisites(ctx context.Context) error {
 	return nil
 }
 
+// checkBareMetalHostKeys reports every server whose SSH host key isn't the known one, all at once. A
+// server that doesn't answer is reported later, by the connection to it.
+func checkBareMetalHostKeys(ctx context.Context, hosts []*config.BareMetalHost) error {
+	ssh := config.ParsedGeneralConfig.Cloud.BareMetal.SSH
+
+	var refusals []error
+	for _, host := range hosts {
+		for _, address := range []*string{host.PublicAddress, host.PrivateAddress} {
+			if address == nil {
+				continue
+			}
+			_, err := hostkey.Verify(ctx, ssh.KnownHostsFor(host.SSH), *address, ssh.PortFor(host.SSH))
+			if err == nil {
+				break
+			}
+			if hostkey.IsRefusal(err) {
+				refusals = append(refusals, err)
+				break
+			}
+		}
+	}
+	return errors.Join(refusals...)
+}
+
 // allBareMetalHosts returns the control-plane hosts followed by every node-group host.
 func allBareMetalHosts() []*config.BareMetalHost {
-	bareMetalConfig := config.ParsedGeneralConfig.Cloud.BareMetal
+	return bareMetalHosts(config.ParsedGeneralConfig.Cloud.BareMetal)
+}
 
+func bareMetalHosts(bareMetalConfig *config.BareMetalConfig) []*config.BareMetalHost {
 	hosts := []*config.BareMetalHost{}
 	hosts = append(hosts, bareMetalConfig.ControlPlane.Hosts...)
 	for _, nodeGroup := range bareMetalConfig.NodeGroups {
@@ -1059,6 +1091,7 @@ func validateBareMetalServer(
 	}
 
 	var connection executor.Interface
+	var problems []error
 	for _, address := range sshAddresses {
 		ctx = logger.AppendSlogAttributesToCtx(ctx, []slog.Attr{
 			slog.String("address", address),
@@ -1067,7 +1100,7 @@ func validateBareMetalServer(
 		opts := kubeonessh.Opts{
 			Context:    ctx,
 			Hostname:   address,
-			Port:       22,
+			Port:       bareMetalConfig.SSH.PortFor(host.SSH),
 			Username:   "root",
 			PrivateKey: []byte(privateKey),
 			Timeout:    time.Second * 10,
@@ -1077,16 +1110,20 @@ func validateBareMetalServer(
 		}
 
 		var err error
-		connection, err = kubeonessh.NewConnection(connector, opts)
+		opts.HostPublicKey, err = hostkey.Verify(ctx, bareMetalConfig.SSH.KnownHostsFor(host.SSH), address, opts.Port)
+		if err == nil {
+			connection, err = kubeonessh.NewConnection(connector, opts)
+		}
 		if err == nil {
 			slog.InfoContext(ctx, "SSH connection established")
 			break
 		}
+		problems = append(problems, err)
 		slog.WarnContext(ctx, "SSH connection failed, trying next address", logger.Error(err))
 	}
 
 	if connection == nil {
-		return errors.New("failed to SSH into server using any address")
+		return fmt.Errorf("failed to SSH into server using any address: %w", errors.Join(problems...))
 	}
 	defer connection.Close()
 
@@ -1246,27 +1283,63 @@ func validateKubePrometheusVersion(ctx context.Context, kubePrometheusVersion, k
 // One entry = one line; multi-line block scalars are rejected so the user
 // splits them into separate slice elements (otherwise ParseKnownHosts would
 // only check the first line and silently pass garbage after it).
-func validateKnownHostsEntries(ctx context.Context, entries []string) error {
+func validateKnownHostsEntries(ctx context.Context, setting string, entries []string) error {
 	for i, entry := range entries {
 		trimmed := strings.TrimSpace(entry)
 		if trimmed == "" {
-			return fmt.Errorf("git.knownHosts entry %d is empty", i)
+			return fmt.Errorf("%s entry %d is empty", setting, i)
 		}
 		if strings.Contains(trimmed, "\n") {
 			return fmt.Errorf(
-				"git.knownHosts entry %d contains multiple lines — "+
+				"%s entry %d contains multiple lines — "+
 					"split each host into its own list element",
-				i,
+				setting, i,
 			)
 		}
 		if _, _, _, _, _, err := ssh.ParseKnownHosts([]byte(trimmed + "\n")); err != nil {
-			return fmt.Errorf("git.knownHosts entry %d (%q) is invalid: %w", i, trimmed, err)
+			return fmt.Errorf("%s entry %d (%q) is invalid: %w", setting, i, trimmed, err)
 		}
 		slog.DebugContext(
-			ctx, "git.knownHosts entry validated",
+			ctx, setting+" entry validated",
 			slog.Int("index", i),
 			slog.String("entry", trimmed),
 		)
+	}
+	return nil
+}
+
+// validateServerKnownHosts checks the known hosts lines of the servers the operator brings.
+func validateServerKnownHosts(ctx context.Context, cloud config.CloudConfig) error {
+	validate := func(provider string, own ...*config.BareMetalSSHConfig) error {
+		for _, ssh := range own {
+			if ssh == nil {
+				continue
+			}
+			if err := validateKnownHostsEntries(ctx, "cloud."+provider+" ssh.knownHosts", ssh.KnownHosts); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	if cloud.BareMetal != nil {
+		all := []*config.BareMetalSSHConfig{&cloud.BareMetal.SSH}
+		for _, host := range bareMetalHosts(cloud.BareMetal) {
+			all = append(all, host.SSH)
+		}
+		return validate(constants.CloudProviderBareMetal, all...)
+	}
+	if cloud.BYOH != nil {
+		all := []*config.BareMetalSSHConfig{&cloud.BYOH.SSH}
+		for _, host := range cloud.BYOH.ControlPlane.Hosts {
+			all = append(all, host.SSH)
+		}
+		for _, nodeGroup := range cloud.BYOH.NodeGroups {
+			for _, host := range nodeGroup.Hosts {
+				all = append(all, host.SSH)
+			}
+		}
+		return validate(constants.CloudProviderBYOH, all...)
 	}
 	return nil
 }

@@ -617,7 +617,7 @@ func TestValidateKnownHostsEntries(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validateKnownHostsEntries(context.Background(), tc.entries)
+			err := validateKnownHostsEntries(context.Background(), "git.knownHosts", tc.entries)
 			if tc.wantErr {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErrMsg)

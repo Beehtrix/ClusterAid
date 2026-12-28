@@ -82,6 +82,25 @@ modules. An upgrade restarts the network, which may need a module the machine
 can't load. On a single node, local k0s included, that would take the cluster
 down until a reboot, so reboot first.
 
+### `the SSH host key of … isn't in knownHosts`
+
+ClusterAid only connects to servers whose SSH host key is in `knownHosts`, under
+`cloud.byoh.ssh` or `cloud.bare-metal.ssh` in `general.yaml`. `config generate`
+saves the keys. A config from before that, or a host you added by hand, needs its
+line added. The error prints the line, and the fingerprint to compare it with. On the
+server, this shows its fingerprints:
+
+```bash
+cat /etc/ssh/ssh_host_*_key.pub | ssh-keygen -lf -
+```
+
+### `the SSH host key of … has changed`
+
+You reinstalled the server, or another machine answers on its address. Compare the
+fingerprint in the error with the server's own, as above. If they match, replace the
+server's line in `knownHosts`. If they don't, don't continue: find out which machine
+has the address.
+
 ## Sealed Secrets
 
 - The Sealed Secrets controller has **different keys on the management vs the main

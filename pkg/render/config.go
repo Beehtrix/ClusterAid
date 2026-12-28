@@ -300,6 +300,8 @@ type PromptedConfig struct {
 	BareMetalControlPlaneHosts []string
 	BareMetalWorkerHosts       []string
 	BareMetalNodeGroupName     string
+	// BareMetalKnownHosts are the servers' known_hosts lines.
+	BareMetalKnownHosts []string
 
 	// BYOH reuses the Bare Metal fields above for its hosts, SSH port and control-plane endpoint
 	// (a kube-vip virtual IP), plus these.
