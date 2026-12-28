@@ -23,7 +23,7 @@ Swap `x86_64-unknown-linux-musl` for `aarch64-unknown-linux-gnu` on ARM64 Linux,
 
 ## Cutting a release
 
-You need Go, push access to `main`, and two Git remotes: `origin` for GitHub and `gitea` for the internal mirror. The last step pushes to both.
+You need Go, `jq`, push access to `main`, and two Git remotes: `origin` for GitHub and `gitea` for the internal mirror. The last step pushes to both.
 
 From a clean `main` (`cog.toml` refuses any other branch):
 

@@ -2,7 +2,7 @@
 
 # CLI reference
 
-Every `clusteraid` command and its flags. Run any command with `--help` for the same text.
+The `clusteraid` commands and their flags, apart from `completion`, `help` and `--version`. Run any command with `--help` for the same text.
 
 ## Global flags
 
@@ -40,7 +40,7 @@ These work with every command.
 Inspect backups of a KubeAid managed K8s cluster
 
 ```sh
-clusteraid backup [flags]
+clusteraid backup [command]
 ```
 
 ### `clusteraid backup status`
@@ -60,7 +60,7 @@ clusteraid backup status [flags]
 Manage the lifecycle of a KubeAid managed K8s cluster
 
 ```sh
-clusteraid cluster [flags]
+clusteraid cluster [command]
 ```
 
 | Flag | Type | Default | Description |
@@ -91,7 +91,7 @@ clusteraid cluster bootstrap [flags]
 Delete a KubeAid managed K8s cluster (main, or the local K3D management cluster)
 
 ```sh
-clusteraid cluster delete [flags]
+clusteraid cluster delete [command]
 ```
 
 | Flag | Type | Default | Description |
@@ -217,7 +217,7 @@ clusteraid cluster upgrade [flags]
 Generate and manage required configuration files (i.e. the general.yaml and secrets.yaml files)
 
 ```sh
-clusteraid config [flags]
+clusteraid config [command]
 ```
 
 ### `clusteraid config check`
@@ -263,7 +263,7 @@ clusteraid config generate [flags]
 Manage the local development environment (i.e. the K3D management cluster)
 
 ```sh
-clusteraid devenv [flags]
+clusteraid devenv [command]
 ```
 
 | Flag | Type | Default | Description |
