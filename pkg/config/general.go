@@ -76,8 +76,9 @@ type (
 	// to clone repositories from and push changes to the Git server.
 	// We enforce the user to use SSH, for authenticating to the Git server.
 	GitConfig struct {
-		// Path to a CA certificate (PEM) for a Git server behind a private CA. clusteraid trusts it
-		// when it clones over HTTPS, and passes it to ArgoCD.
+		// Path to a CA certificate (PEM) for a Git server behind a private CA. It doesn't work with an
+		// HTTPS forkURLs.kubeaid.url yet: clusteraid checks that URL without the certificate and
+		// stops. Use the fork's SSH URL, which needs no certificate, and leave this empty.
 		CABundlePath string `yaml:"caBundlePath"`
 		CABundle     []byte
 
@@ -445,7 +446,8 @@ type (
 	//
 	// veleroBackups is for Velero's volume backups, on AWS and Azure: clusteraid doesn't install
 	// Velero with the other providers. sealedSecretsBackups is for the backups of the sealed-secrets
-	// keys, which `cluster recover` needs. On Azure, name the buckets velero-backups and
+	// keys, which `cluster recover` needs. On AWS, set both bucket names: bootstrap creates both
+	// buckets, and fails if a name is empty. On Azure, name the buckets velero-backups and
 	// sealed-secrets-backups. Elsewhere, AWS included, the key backup only runs with keys under
 	// disasterRecovery.sealedSecretsBackups in secrets.yaml.
 	DisasterRecoveryConfig struct {
@@ -462,12 +464,13 @@ type (
 		DatabaseBackups *DatabaseBackupsConfig `yaml:"databaseBackups"`
 	}
 
-	// VeleroBackupsConfig is Velero's bucket. An empty name means there is none.
+	// VeleroBackupsConfig is Velero's bucket. The name is required on AWS and Azure.
 	VeleroBackupsConfig struct {
 		BucketName string `yaml:"bucketName"`
 	}
 
-	// SealedSecretsBackupsConfig is the sealed-secrets bucket. An empty name means there is none.
+	// SealedSecretsBackupsConfig is the sealed-secrets bucket. The name is required on AWS and Azure.
+	// With the other providers, an empty name means there is none.
 	SealedSecretsBackupsConfig struct {
 		BucketName string `yaml:"bucketName"`
 

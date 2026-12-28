@@ -489,7 +489,8 @@ key for your kubeaid-config repo: `cluster bootstrap` refuses the key clusteraid
 
 veleroBackups is for Velero's volume backups, on AWS and Azure: clusteraid doesn't install
 Velero with the other providers. sealedSecretsBackups is for the backups of the sealed-secrets
-keys, which `cluster recover` needs. On Azure, name the buckets velero-backups and
+keys, which `cluster recover` needs. On AWS, set both bucket names: bootstrap creates both
+buckets, and fails if a name is empty. On Azure, name the buckets velero-backups and
 sealed-secrets-backups. Elsewhere, AWS included, the key backup only runs with keys under
 disasterRecovery.sealedSecretsBackups in secrets.yaml.</p>
 
@@ -570,7 +571,7 @@ We enforce the user to use SSH, for authenticating to the Git server.</p>
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| caBundlePath | `string` |  | Path to a CA certificate (PEM) for a Git server behind a private CA. clusteraid trusts it<br>when it clones over HTTPS, and passes it to ArgoCD.<br> |
+| caBundlePath | `string` |  | Path to a CA certificate (PEM) for a Git server behind a private CA. It doesn't work with an<br>HTTPS forkURLs.kubeaid.url yet: clusteraid checks that URL without the certificate and<br>stops. Use the fork's SSH URL, which needs no certificate, and leave this empty.<br> |
 | sshUsername | `string` | git | SSH username.<br> |
 | knownHosts | []`string` |  | Additional SSH known hosts, one known_hosts line per entry.<br>Merged with known hosts of common Git repo hosting providers (like Azure DevOps, GitLab etc.)<br> |
 | disableGitHubApp | `bool` |  | DisableGitHubApp stops clusteraid from logging in to GitHub for this repo: you add the<br>deploy keys and merge the pull requests yourself. config generate sets it when you pick<br>another Git server, or GitHub can't be reached in the Git step.<br> |
@@ -952,7 +953,8 @@ KeycloakCredentials.</p>
 
 ## SealedSecretsBackupsConfig
 
-<p>SealedSecretsBackupsConfig is the sealed-secrets bucket. An empty name means there is none.</p>
+<p>SealedSecretsBackupsConfig is the sealed-secrets bucket. The name is required on AWS and Azure.
+With the other providers, an empty name means there is none.</p>
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -1016,7 +1018,7 @@ Both are in GB.</p>
 
 ## VeleroBackupsConfig
 
-<p>VeleroBackupsConfig is Velero's bucket. An empty name means there is none.</p>
+<p>VeleroBackupsConfig is Velero's bucket. The name is required on AWS and Azure.</p>
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|

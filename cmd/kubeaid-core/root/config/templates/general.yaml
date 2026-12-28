@@ -1,7 +1,8 @@
 # Git server specific details.
 git:
-  # Path to a CA certificate (PEM) for a Git server behind a private CA. clusteraid trusts it
-  # when it clones over HTTPS, and passes it to ArgoCD.
+  # Path to a CA certificate (PEM) for a Git server behind a private CA. It doesn't work with an
+  # HTTPS forkURLs.kubeaid.url yet: clusteraid checks that URL without the certificate and
+  # stops. Use the fork's SSH URL, which needs no certificate, and leave this empty.
   caBundlePath:
   # SSH username.
   sshUsername: git
