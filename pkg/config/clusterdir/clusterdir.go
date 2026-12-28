@@ -1,5 +1,5 @@
 // Copyright 2026 Obmondo
-// SPDX-License-Identifier: AGPL3
+// SPDX-License-Identifier: Apache-2.0
 
 // Package clusterdir owns the per-cluster config directory convention:
 // <user config dir>/clusteraid/<cluster>/configs, which is
