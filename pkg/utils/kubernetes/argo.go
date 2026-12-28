@@ -1360,7 +1360,7 @@ func setupKubeAgentArgoCDProjectRole(ctx context.Context, projectClient project.
 	// cluster, whose Sealed Secrets key the main cluster shares, or a cluster
 	// that was rebuilt. ArgoCD rejects those, so the agent would get 401s.
 	if getErr == nil {
-		token := string(existing.Data["token"])
+		token := string(existing.Data[projectRoleTokenKey])
 		if projectTokenRegistered(kubeAidProject, constants.ArgoCDRoleKubeAidAgent, token) {
 			slog.InfoContext(ctx, "Reusing existing KubeAid Agent ArgoCD project-role token Secret")
 			if err := writeProjectRoleTokenSecret(ctx, clusterClient, token); err != nil {
@@ -1389,6 +1389,16 @@ func setupKubeAgentArgoCDProjectRole(ctx context.Context, projectClient project.
 	return token, nil
 }
 
+// sealedSecretsManaged is the AnnotationSealedSecretsManaged value that lets the Sealed Secrets
+// controller take over an existing Secret.
+const sealedSecretsManaged = "true"
+
+// sealedSecretKind is the kind that owns a Secret the Sealed Secrets controller manages.
+const sealedSecretKind = "SealedSecret"
+
+// projectRoleTokenKey is the Secret key the kubeaid-agent reads its token from.
+const projectRoleTokenKey = "token"
+
 // writeProjectRoleTokenSecret makes the 'argocd-project-role-kubeaid-agent' Secret in the
 // agent's own namespace (obmondo) hold token. The agent reads it at startup to authenticate
 // against the ArgoCD API; ArgoCD itself only validates the JWT when it's presented. Pairs with
@@ -1397,10 +1407,6 @@ func setupKubeAgentArgoCDProjectRole(ctx context.Context, projectClient project.
 // The caller seals the same token into kubeaid-config. The Secret carries the
 // sealedsecrets.bitnami.com/managed annotation, so the Sealed Secrets controller takes it over
 // when that SealedSecret syncs, instead of refusing a Secret it doesn't own.
-// sealedSecretsManaged is the AnnotationSealedSecretsManaged value that lets the Sealed Secrets
-// controller take over an existing Secret.
-const sealedSecretsManaged = "true"
-
 func writeProjectRoleTokenSecret(ctx context.Context, clusterClient client.Client, token string) error {
 	key := types.NamespacedName{
 		Name:      constants.ArgoCDProjectRoleSecretName,
@@ -1417,7 +1423,7 @@ func writeProjectRoleTokenSecret(ctx context.Context, clusterClient client.Clien
 				constants.AnnotationSealedSecretsManaged: sealedSecretsManaged,
 			},
 		},
-		Data: map[string][]byte{"token": []byte(token)},
+		Data: map[string][]byte{projectRoleTokenKey: []byte(token)},
 	}
 	err := clusterClient.Create(ctx, secret)
 	if err == nil {
@@ -1433,7 +1439,7 @@ func writeProjectRoleTokenSecret(ctx context.Context, clusterClient client.Clien
 	}
 	// Once the Sealed Secrets controller owns the Secret it drops the annotation, and it doesn't
 	// need it any more.
-	if string(existing.Data["token"]) == token &&
+	if string(existing.Data[projectRoleTokenKey]) == token &&
 		(existing.Annotations[constants.AnnotationSealedSecretsManaged] == sealedSecretsManaged ||
 			ownedBySealedSecret(existing)) {
 		return nil
@@ -1443,7 +1449,7 @@ func writeProjectRoleTokenSecret(ctx context.Context, clusterClient client.Clien
 	}
 	existing.Annotations[constants.AnnotationSealedSecretsManaged] = sealedSecretsManaged
 	existing.StringData = nil
-	existing.Data = map[string][]byte{"token": []byte(token)}
+	existing.Data = map[string][]byte{projectRoleTokenKey: []byte(token)}
 	if err := clusterClient.Update(ctx, existing); err != nil {
 		return fmt.Errorf("failed updating Kubernetes Secret %q in namespace %q: %w", key.Name, key.Namespace, err)
 	}
@@ -1453,7 +1459,7 @@ func writeProjectRoleTokenSecret(ctx context.Context, clusterClient client.Clien
 // ownedBySealedSecret reports whether a SealedSecret owns secret.
 func ownedBySealedSecret(secret *coreV1.Secret) bool {
 	for _, owner := range secret.OwnerReferences {
-		if owner.Kind == "SealedSecret" {
+		if owner.Kind == sealedSecretKind {
 			return true
 		}
 	}

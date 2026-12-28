@@ -6,6 +6,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,12 +35,6 @@ func TestValuesArgoCDKubeAidAgentRole(t *testing.T) {
 	require.NoError(t, err)
 	wantRole := map[string]any{}
 	require.NoError(t, yaml.Unmarshal(roleJSON, &wantRole))
-	asMap := func(t *testing.T, v any) map[string]any {
-		t.Helper()
-		m, ok := v.(map[string]any)
-		require.True(t, ok, "want a map, got %T", v)
-		return m
-	}
 	render := func(t *testing.T, values TemplateValues) map[string]any {
 		t.Helper()
 		parsed := map[string]any{}
@@ -189,33 +184,182 @@ func TestSealProjectRoleToken(t *testing.T) {
 	assert.Len(t, messages, 2, "a cloud bootstrap's management cluster isn't sealed")
 }
 
-// The seal commit holds the role files and the sealed token, so a recovery of a config rendered
-// by an older clusteraid gets the role into git too.
+// The seal commit holds only the sealed token on bootstrap, which has just rendered the role.
 func TestSealProjectRoleTokenFile(t *testing.T) {
+	clusterDir := t.TempDir()
+	path, plaintext := stubSealing(t)
+	values := projectRoleTestValues(true)
+
+	require.NoError(t, sealProjectRoleTokenFile(values, false)(context.Background(), clusterDir, "", nil))
+
+	assert.Equal(t, filepath.Join(clusterDir, "sealed-secrets/obmondo/argocd-project-role-kubeaid-agent.yaml"), *path)
+	assert.Contains(t, *plaintext, `token: "`+fakeProjectRoleToken+`"`)
+	assert.NoFileExists(t, filepath.Join(clusterDir, valuesArgoCDFile))
+	assert.NoFileExists(t, filepath.Join(clusterDir, argoCDAppFile))
+}
+
+const customArgoCDValues = `---
+# Our own settings.
+argo-cd:
+  configs:
+    cm:
+      oidc.config: |
+        name: SSO # not the default
+    rbac:
+      policy.csv: g, admins, role:admin
+  server:
+    ingress:
+      enabled: true
+  extraObjects:
+    - |
+      kind: ConfigMap
+`
+
+const customArgoCDApp = `spec:
+  sources:
+    - targetRevision: 40.0.0
+  ignoreDifferences:
+    # Keep this one.
+    - kind: Secret
+      jsonPointers:
+        - /data
+`
+
+// A recovery adds the role and keeps what the operator put in the files.
+func TestSealProjectRoleTokenFileKeepsSettingsOnRecover(t *testing.T) {
+	for _, takesRoles := range []bool{true, false} {
+		t.Run(fmt.Sprintf("chart takes roles %t", takesRoles), func(t *testing.T) {
+			clusterDir := t.TempDir()
+			stubSealing(t)
+			valuesFile, appFile := writeArgoCDFiles(t, clusterDir, customArgoCDValues, customArgoCDApp)
+			change := sealProjectRoleTokenFile(projectRoleTestValues(takesRoles), true)
+
+			require.NoError(t, change(context.Background(), clusterDir, "", nil))
+
+			got := readYAML(t, valuesFile)
+			want := map[string]any{}
+			require.NoError(t, yaml.Unmarshal([]byte(customArgoCDValues), &want))
+			argoCD, wantArgoCD := asMap(t, got["argo-cd"]), asMap(t, want["argo-cd"])
+			assert.Equal(t, wantArgoCD["configs"], argoCD["configs"])
+			assert.Equal(t, wantArgoCD["server"], argoCD["server"])
+			objects, ok := argoCD["extraObjects"].([]any)
+			require.True(t, ok)
+			assert.Equal(t, "kind: ConfigMap\n", objects[0])
+
+			wantRole := roleAsMap(t)
+			project := asMap(t, got["kubeaidAppProject"])
+			if takesRoles {
+				assert.Equal(t, []any{wantRole}, project["roles"])
+				assert.Len(t, objects, 1)
+			} else {
+				assert.Equal(t, false, project["enabled"])
+				require.Len(t, objects, 2)
+				assert.Equal(t, []any{wantRole}, asMap(t, asMap(t, objects[1])["spec"])["roles"])
+			}
+
+			app, err := os.ReadFile(appFile)
+			require.NoError(t, err)
+			assert.Contains(t, string(app), "targetRevision: 40.0.0")
+			assert.Contains(t, string(app), "# Keep this one.")
+			assert.Contains(t, string(app), projectRoleJWTTokensPath)
+			before, err := os.ReadFile(valuesFile)
+			require.NoError(t, err)
+			assert.Contains(t, string(before), "# Our own settings.")
+
+			require.NoError(t, change(context.Background(), clusterDir, "", nil))
+			after, err := os.ReadFile(valuesFile)
+			require.NoError(t, err)
+			assert.Equal(t, string(before), string(after), "a second run changes nothing")
+			appAfter, err := os.ReadFile(appFile)
+			require.NoError(t, err)
+			assert.Equal(t, string(app), string(appAfter))
+		})
+	}
+}
+
+// The role goes into the AppProject copy an older render left, also once the chart takes roles.
+func TestAddProjectRoleToExistingCopy(t *testing.T) {
+	clusterDir := t.TempDir()
+	valuesFile, _ := writeArgoCDFiles(t, clusterDir, `kubeaidAppProject:
+  enabled: false
+argo-cd:
+  extraObjects:
+    - kind: AppProject
+      metadata:
+        name: kubeaid
+      spec:
+        roles:
+          - name: other
+`, customArgoCDApp)
+
+	require.NoError(t, addProjectRole(context.Background(), clusterDir, projectRoleTestValues(true)))
+
+	got := readYAML(t, valuesFile)
+	assert.NotContains(t, asMap(t, got["kubeaidAppProject"]), "roles")
+	objects, ok := asMap(t, got["argo-cd"])["extraObjects"].([]any)
+	require.True(t, ok)
+	require.Len(t, objects, 1)
+	roles, ok := asMap(t, asMap(t, objects[0])["spec"])["roles"].([]any)
+	require.True(t, ok)
+	require.Len(t, roles, 2, "the role that was there stays")
+	assert.Equal(t, roleAsMap(t), roles[1])
+}
+
+// A cluster without extra SSH hosts has a values-argocd.yaml with no settings at all.
+func TestAddProjectRoleToEmptyValues(t *testing.T) {
+	for _, takesRoles := range []bool{true, false} {
+		clusterDir := t.TempDir()
+		valuesFile, _ := writeArgoCDFiles(t, clusterDir, "---\n", customArgoCDApp)
+
+		require.NoError(t, addProjectRole(context.Background(), clusterDir, projectRoleTestValues(takesRoles)))
+
+		assert.Contains(t, readYAML(t, valuesFile), "kubeaidAppProject")
+	}
+}
+
+func stubSealing(t *testing.T) (sealedPath, sealedPlaintext *string) {
+	t.Helper()
 	original := sealIfPlaintextChangedFn
 	t.Cleanup(func() { sealIfPlaintextChangedFn = original })
-	var sealedPath, sealedPlaintext string
+	sealedPath, sealedPlaintext = new(string), new(string)
 	sealIfPlaintextChangedFn = func(_ context.Context, destinationFilePath string, plaintext []byte) error {
-		sealedPath, sealedPlaintext = destinationFilePath, string(plaintext)
+		*sealedPath, *sealedPlaintext = destinationFilePath, string(plaintext)
 		return nil
 	}
+	return sealedPath, sealedPlaintext
+}
 
-	values := &TemplateValues{ObmondoMonitoring: true, KubeAidAppProjectTakesRoles: true}
+func projectRoleTestValues(takesRoles bool) *TemplateValues {
+	values := &TemplateValues{
+		ObmondoMonitoring: true, KubeAidAppProjectTakesRoles: takesRoles, ArgoCDProjectRoleToken: fakeProjectRoleToken,
+	}
 	setTestForks(values)
-	values.ArgoCDProjectRoleToken = fakeProjectRoleToken
+	return values
+}
 
-	clusterDir := t.TempDir()
-	require.NoError(t, sealProjectRoleTokenFile(values)(context.Background(), clusterDir, "", nil))
+func writeArgoCDFiles(t *testing.T, clusterDir, values, app string) (valuesFile, appFile string) {
+	t.Helper()
+	valuesFile, appFile = filepath.Join(clusterDir, valuesArgoCDFile), filepath.Join(clusterDir, argoCDAppFile)
+	require.NoError(t, os.MkdirAll(filepath.Dir(appFile), 0o750))
+	require.NoError(t, os.WriteFile(valuesFile, []byte(values), 0o600))
+	require.NoError(t, os.WriteFile(appFile, []byte(app), 0o600))
+	return valuesFile, appFile
+}
 
-	assert.Equal(t, filepath.Join(clusterDir, "sealed-secrets/obmondo/argocd-project-role-kubeaid-agent.yaml"), sealedPath)
-	assert.Contains(t, sealedPlaintext, `token: "`+fakeProjectRoleToken+`"`)
+func asMap(t *testing.T, v any) map[string]any {
+	t.Helper()
+	m, ok := v.(map[string]any)
+	require.True(t, ok, "want a map, got %T", v)
+	return m
+}
 
-	valuesArgoCD, err := os.ReadFile(filepath.Join(clusterDir, "argocd-apps/values-argocd.yaml"))
+func roleAsMap(t *testing.T) map[string]any {
+	t.Helper()
+	encoded, err := yaml.Marshal(kubernetes.KubeAidAgentProjectRole())
 	require.NoError(t, err)
-	assert.Contains(t, string(valuesArgoCD), "name: kubeaid-agent")
-	argoCDApp, err := os.ReadFile(filepath.Join(clusterDir, "argocd-apps/templates/argocd.yaml"))
-	require.NoError(t, err)
-	assert.Contains(t, string(argoCDApp), ".spec.roles[]?.jwtTokens")
+	role := map[string]any{}
+	require.NoError(t, yaml.Unmarshal(encoded, &role))
+	return role
 }
 
 func setTestForks(values *TemplateValues) {

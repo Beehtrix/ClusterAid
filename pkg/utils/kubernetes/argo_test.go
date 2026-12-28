@@ -1552,11 +1552,11 @@ func TestWriteProjectRoleTokenSecretLeavesOwnedSecretAlone(t *testing.T) {
 		ObjectMeta: metaV1.ObjectMeta{
 			Name: constants.ArgoCDProjectRoleSecretName, Namespace: constants.NamespaceObmondo,
 			OwnerReferences: []metaV1.OwnerReference{{
-				APIVersion: "bitnami.com/v1alpha1", Kind: "SealedSecret",
+				APIVersion: "bitnami.com/v1alpha1", Kind: sealedSecretKind,
 				Name: constants.ArgoCDProjectRoleSecretName, UID: "uid",
 			}},
 		},
-		Data: map[string][]byte{"token": []byte("same")},
+		Data: map[string][]byte{projectRoleTokenKey: []byte("same")},
 	}
 	clusterClient := crFake.NewClientBuilder().WithScheme(newTestScheme(t)).WithObjects(owned).Build()
 	key := types.NamespacedName{Name: owned.Name, Namespace: owned.Namespace}
@@ -1578,7 +1578,7 @@ func TestSetupKubeAgentArgoCDProjectRole_Token(t *testing.T) {
 	secretWith := func(token string) *coreV1.Secret {
 		return &coreV1.Secret{
 			ObjectMeta: metaV1.ObjectMeta{Name: secretKey.Name, Namespace: secretKey.Namespace},
-			Data:       map[string][]byte{"token": []byte(token)},
+			Data:       map[string][]byte{projectRoleTokenKey: []byte(token)},
 		}
 	}
 
@@ -1614,7 +1614,7 @@ func TestSetupKubeAgentArgoCDProjectRole_Token(t *testing.T) {
 			assert.Equal(t, tt.wantIssued, projectClient.tokensIssued)
 			got := &coreV1.Secret{}
 			require.NoError(t, clusterClient.Get(context.Background(), secretKey, got))
-			stored := string(got.Data["token"])
+			stored := string(got.Data[projectRoleTokenKey])
 			if stored == "" {
 				stored = got.StringData["token"]
 			}
