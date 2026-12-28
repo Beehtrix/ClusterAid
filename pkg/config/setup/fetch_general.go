@@ -4,6 +4,7 @@
 package setup
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,7 +27,9 @@ import (
 	"github.com/Obmondo/clusteraid/pkg/config/parser"
 	"github.com/Obmondo/clusteraid/pkg/constants"
 	"github.com/Obmondo/clusteraid/pkg/globals"
+	repourl "github.com/Obmondo/clusteraid/pkg/repository/url"
 	"github.com/Obmondo/clusteraid/pkg/utils/failure"
+	"github.com/Obmondo/clusteraid/pkg/utils/progress"
 	"github.com/Obmondo/clusteraid/pkg/utils/ui"
 )
 
@@ -130,7 +133,10 @@ func fetchGeneralConfig(ctx context.Context, source KubeAidConfigSource) (conten
 			globals.ConfigsDirectory, constants.FlagNameKubeAidConfigURL, constants.FlagNameKubeAidConfigFolder)
 	}
 
-	repo, err := openConfigRepoFn(ctx, source.RepoURL)
+	var repo configRepo
+	progress.While(os.Stderr, "Fetching general.yaml from kubeaid-config", func() {
+		repo, err = openConfigRepoFn(ctx, source.RepoURL)
+	})
 	if err != nil {
 		return nil, "", fmt.Errorf("reading %s: %w", source.RepoURL, err)
 	}
@@ -182,19 +188,25 @@ func notFoundInRepoMessage(source KubeAidConfigSource, folders []string) string 
 	return message + ". Folders that have one: " + strings.Join(folders, ", ")
 }
 
+// sourceDescription is the text above the questions: problem, or else what recover fetches, and what
+// it doesn't.
+func sourceDescription(problem string) string {
+	description := cmp.Or(problem, "Recover fetches the copy bootstrap committed to kubeaid-config.")
+	if _, err := os.Stat(globals.SecretsConfigFilePath()); !errors.Is(err, fs.ErrNotExist) {
+		return description
+	}
+	return description + "\nYou also need your copy of secrets.yaml in " +
+		failure.DisplayPath(globals.ConfigsDirectory) + "."
+}
+
 // askSource asks for the repository and folder, filled in with what's known. problem, when set,
 // says why it asks again.
 func askSource(source KubeAidConfigSource, problem string) (KubeAidConfigSource, error) {
-	description := "Recover fetches the copy bootstrap committed to kubeaid-config."
-	if problem != "" {
-		description = problem
-	}
-
 	err := ui.NewForm(
 		huh.NewGroup(
 			huh.NewNote().
 				Title(fmt.Sprintf("No general.yaml for %s here. Fetch it from kubeaid-config?", clusterLabel(source))).
-				Description(description),
+				Description(sourceDescription(problem)),
 			huh.NewInput().
 				Title("Repository").
 				Value(&source.RepoURL).
@@ -292,6 +304,10 @@ func openConfigRepo(ctx context.Context, repoURL string) (configRepo, error) {
 		return nil, err
 	}
 
+	releaseTouch := func() {}
+	if auth != nil {
+		releaseTouch = progress.FromCtx(ctx).RequestYubiKeyTouch("read " + repoShortName(repoURL))
+	}
 	repo, err := goGit.CloneContext(ctx, memory.NewStorage(), nil, &goGit.CloneOptions{
 		URL:          repoURL,
 		Auth:         auth,
@@ -299,6 +315,7 @@ func openConfigRepo(ctx context.Context, repoURL string) (configRepo, error) {
 		SingleBranch: true,
 		Tags:         goGit.NoTags,
 	})
+	releaseTouch()
 	if err != nil {
 		return nil, fmt.Errorf("cloning: %w", err)
 	}
@@ -316,6 +333,15 @@ func openConfigRepo(ctx context.Context, repoURL string) (configRepo, error) {
 		return nil, fmt.Errorf("reading commit %s: %w", head.Hash(), err)
 	}
 	return gitRepo{tree: tree}, nil
+}
+
+// repoShortName is "owner/repo", or the whole URL when it has another shape.
+func repoShortName(repoURL string) string {
+	parsed, err := repourl.Parse(repoURL)
+	if err != nil {
+		return repoURL
+	}
+	return parsed.Owner + "/" + parsed.Repository
 }
 
 func configRepoAuth(repoURL string) (transport.AuthMethod, error) {

@@ -83,7 +83,7 @@ func offerReport(report *webtee.FailureReport, reportPath string) {
 	// A config mistake isn't a bug: the error already says what to fix.
 	if configMistake.Load() {
 		if reportPath != "" {
-			fmt.Fprintf(os.Stderr, "Failure report: %s\n", displayPath(reportPath))
+			fmt.Fprintf(os.Stderr, "Failure report: %s\n", DisplayPath(reportPath))
 		}
 		return
 	}
@@ -92,7 +92,7 @@ func offerReport(report *webtee.FailureReport, reportPath string) {
 	if !isInteractive() {
 		if reportPath != "" {
 			fmt.Fprintf(os.Stderr, "Failure report: %s\nTo report this failure, open an issue and attach it: %s\n",
-				displayPath(reportPath), issuesURL)
+				DisplayPath(reportPath), issuesURL)
 		}
 		return
 	}
@@ -158,7 +158,7 @@ func renderSummary(report *webtee.FailureReport, reportPath string) string {
 
 	summary := "\n" + ui.RenderBox("clusteraid failed", ui.Accent, lines...) + "\n\n"
 	if reportPath != "" {
-		summary += "Full report: " + displayPath(reportPath) + "\n\n"
+		summary += "Full report: " + DisplayPath(reportPath) + "\n\n"
 	}
 	return summary
 }
@@ -264,8 +264,8 @@ func saveReport(report *webtee.FailureReport) string {
 	return reportPath
 }
 
-// displayPath shows path with ~ for the home directory.
-func displayPath(path string) string {
+// DisplayPath shows path with ~ for the home directory.
+func DisplayPath(path string) string {
 	home, err := os.UserHomeDir()
 	if err != nil || len(home) <= 1 {
 		return path

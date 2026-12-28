@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Obmondo/clusteraid/internal/sshagenttest"
 	"github.com/Obmondo/clusteraid/pkg/globals"
 )
 
@@ -221,4 +222,43 @@ func TestConfigRepoAuth(t *testing.T) {
 		_, err := configRepoAuth(url)
 		require.ErrorContains(t, err, "SSH agent", url)
 	}
+}
+
+// Mutates SSH_AUTH_SOCK and os.Stderr — sequential only.
+func TestFetchAsksForATouch(t *testing.T) {
+	useFetchSeams(t, nil, false, nil)
+	openConfigRepoFn = openConfigRepo
+	sshagenttest.Start(t, sshagenttest.YubiKeyComment)
+	knownHosts := filepath.Join(t.TempDir(), "known_hosts")
+	require.NoError(t, os.WriteFile(knownHosts, nil, 0o600))
+	t.Setenv("SSH_KNOWN_HOSTS", knownHosts)
+
+	const (
+		step  = "↻ Fetching general.yaml from kubeaid-config"
+		touch = "\n  👉 Touch your YubiKey if it blinks, to read acme/kubeaid-config"
+	)
+	fetch := func(url string) string {
+		return sshagenttest.CaptureStderr(t, func() {
+			require.Error(t, FetchMissingGeneralConfig(context.Background(), KubeAidConfigSource{RepoURL: url}))
+		})
+	}
+
+	// Nothing listens on port 1.
+	assert.Contains(t, fetch("ssh://git@127.0.0.1:1/acme/kubeaid-config.git"), step+touch)
+	overHTTPS := fetch("https://127.0.0.1:1/acme/kubeaid-config.git")
+	assert.Contains(t, overHTTPS, step)
+	assert.NotContains(t, overHTTPS, "YubiKey")
+}
+
+// Mutates globals and HOME — sequential only.
+func TestSourceDescription(t *testing.T) {
+	directory := useFetchSeams(t, nil, true, nil)
+	t.Setenv("HOME", filepath.Dir(directory))
+
+	const hint = "\nYou also need your copy of secrets.yaml in ~/configs."
+	assert.Equal(t, "Recover fetches the copy bootstrap committed to kubeaid-config."+hint, sourceDescription(""))
+	assert.Equal(t, "no such folder"+hint, sourceDescription("no such folder"), "also when it asks again")
+
+	writeSecrets(t, directory)
+	assert.Equal(t, "no such folder", sourceDescription("no such folder"))
 }

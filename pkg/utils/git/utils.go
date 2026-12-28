@@ -37,8 +37,8 @@ func GetRepoDir(parsedURL *repourl.Parsed) string {
 }
 
 // requestTouchIfAuth returns a touch-release closure that surfaces a
-// "👉 Tap YubiKey to <reason>" sub-step while a git transport op is
-// in flight — but only on the agent-backed SSH path, which is the
+// "👉 Tap YubiKey to <reason>" sub-step (without a bar, "👉 Touch your
+// YubiKey if it blinks, to <reason>") while a git transport op is in flight — but only on the agent-backed SSH path, which is the
 // only path that actually reaches a hardware token.
 //
 // No-op closures returned for:

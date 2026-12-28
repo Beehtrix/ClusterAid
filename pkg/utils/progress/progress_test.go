@@ -19,6 +19,7 @@ import (
 // silently no-op. Guards library callers + unit tests that
 // don't stand up a real progressbar.
 func TestNoopBarIsSafe(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "")
 	var b *Bar // nil pointer
 	require.NotPanics(t, func() {
 		b.Describe("step")

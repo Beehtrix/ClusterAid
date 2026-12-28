@@ -11,9 +11,12 @@ import (
 	goGit "github.com/go-git/go-git/v5"
 	goGitConfig "github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/transport"
+	gossh "github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/Obmondo/clusteraid/internal/sshagenttest"
 	"github.com/Obmondo/clusteraid/pkg/constants"
 	repourl "github.com/Obmondo/clusteraid/pkg/repository/url"
 )
@@ -216,4 +219,19 @@ func createOriginRemote(t *testing.T, repo *goGit.Repository, originURL string) 
 		URLs: []string{originURL},
 	})
 	require.NoError(t, err)
+}
+
+// Mutates SSH_AUTH_SOCK and os.Stderr — sequential only.
+func TestRequestTouchIfAuthWithoutBar(t *testing.T) {
+	sshagenttest.Start(t, sshagenttest.YubiKeyComment)
+	touch := func(auth transport.AuthMethod) string {
+		return sshagenttest.CaptureStderr(t, func() {
+			requestTouchIfAuth(context.Background(), "fetch acme/kubeaid-config", auth)()
+		})
+	}
+
+	assert.Contains(t, touch(&gossh.PublicKeysCallback{}),
+		"👉 Touch your YubiKey if it blinks, to fetch acme/kubeaid-config")
+	assert.Empty(t, touch(nil), "HTTPS")
+	assert.Empty(t, touch(&gossh.PublicKeys{}), "a key file")
 }
