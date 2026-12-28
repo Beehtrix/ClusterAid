@@ -3,6 +3,23 @@ description: Something ClusterAid should do
 labels:
   - enhancement
 body:
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part is it about
+      options:
+        - Making the config
+        - Creating a cluster
+        - Upgrading or syncing a cluster
+        - Backups and recovery
+        - Argo CD and the installed apps
+        - Git, pull requests and deploy keys
+        - VPN, NetBird and Keycloak
+        - Documentation
+        - Something else
+    validations:
+      required: true
+
   - type: textarea
     id: problem
     attributes:
@@ -19,8 +36,21 @@ body:
     validations:
       required: true
 
-  - type: input
+  - type: dropdown
     id: provider
     attributes:
       label: Provider
-      description: If it only concerns one, such as AWS or Hetzner
+      description: If it only concerns one
+      options:
+        - AWS
+        - AWS EKS
+        - Azure
+        - Azure AKS
+        - Hetzner (HCloud)
+        - Hetzner (bare metal)
+        - Hetzner (hybrid)
+        - BYOH
+        - Bare metal (KubeOne)
+        - Local (K3D)
+        - Local (k0s)
+        - Not provider specific

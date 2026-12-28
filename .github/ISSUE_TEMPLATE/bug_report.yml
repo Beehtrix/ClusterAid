@@ -17,6 +17,23 @@ body:
       required: true
 
   - type: dropdown
+    id: part
+    attributes:
+      label: Which part is it about
+      options:
+        - Making the config
+        - Creating a cluster
+        - Upgrading or syncing a cluster
+        - Backups and recovery
+        - Argo CD and the installed apps
+        - Git, pull requests and deploy keys
+        - VPN, NetBird and Keycloak
+        - Documentation
+        - Something else
+    validations:
+      required: true
+
+  - type: dropdown
     id: provider
     attributes:
       label: Provider
