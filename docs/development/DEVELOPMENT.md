@@ -7,7 +7,7 @@ fits together is in [the architecture doc](../architecture/architecture.md).
 
 - [Setup](#setup)
 - [Make targets](#make-targets)
-- [Try a change on a Local cluster](#try-a-change-on-a-local-cluster)
+- [Try a change](#try-a-change)
 - [Add a config field](#add-a-config-field)
 - [Add an Argo CD app](#add-an-argo-cd-app)
 - [GitHub App (deploy keys and pull requests)](#github-app-deploy-keys-and-pull-requests)
@@ -26,30 +26,38 @@ fits together is in [the architecture doc](../architecture/architecture.md).
 - Docker must be installed and running to bring up a cluster. The unit tests
   don't need it.
 
-Without Nix, install Go (the version in [`go.mod`](../../go.mod)), `make` and
-version 2 of [golangci-lint](https://golangci-lint.run/); the exact version CI
-uses is in [`ci.yaml`](../../.github/workflows/ci.yaml). That covers
-`make build`, `make test`, `make lint` and `make format`.
-`make check-vulns` and `make fetch-k8s-eol` also need `jq`, and
-`make addlicense` needs
-[addlicense](https://github.com/google/addlicense).
+The first `make build` is slow. It downloads about 630 MB of Go modules, then
+compiles for 5 to 10 minutes. The modules and Go's build cache take about 7 GB
+on disk. After that, a build takes seconds.
 
-The repository has [pre-commit](https://pre-commit.com/) hooks that tidy
-`go.mod`, format, add license headers, scan for secrets and check the commit
-message. They use tools from the Nix shell. To turn them on, once per clone:
+### Without Nix
+
+`make build` and `make test` need only Go (the version in
+[`go.mod`](../../go.mod)) and `make`. The rest is for the other targets and the
+commit hooks:
+
+| Tool | For | Install |
+|---|---|---|
+| golangci-lint, version 2 | `make format`, `make lint`, the hooks | [Install page](https://golangci-lint.run/docs/welcome/install/) |
+| addlicense | `make addlicense`, the hooks | `go install github.com/google/addlicense@latest` |
+| betterleaks, version 1 | the hooks | `go install github.com/betterleaks/betterleaks@v1` |
+| cog | the hooks | [Cocogitto's README](https://github.com/cocogitto/cocogitto#installation) |
+| pre-commit | the hooks | [pre-commit.com](https://pre-commit.com/#install) |
+| jq | `make check-vulns`, `make fetch-k8s-eol` | Your package manager |
+
+`go install` puts a tool in `$(go env GOPATH)/bin`, which has to be on your
+`PATH`. The exact versions CI uses are in
+[`ci.yaml`](../../.github/workflows/ci.yaml).
+
+### Commit hooks
+
+The [pre-commit](https://pre-commit.com/) hooks tidy `go.mod`, format, add
+license headers, scan for secrets and check the commit message. To turn them
+on, once per clone:
 
 ```sh
 pre-commit install --hook-type pre-commit --hook-type commit-msg
 ```
-
-To run the tests of one package while you work on it:
-
-```sh
-go test ./pkg/config/parser/...
-```
-
-`make test` runs everything. The prompt tests in `e2e/prompt` take a few
-minutes of that.
 
 ## Make targets
 
@@ -72,15 +80,43 @@ minutes of that.
 
 `make help` lists every target.
 
-## Try a change on a Local cluster
+## Try a change
 
-A Local cluster runs entirely in Docker and creates nothing in a cloud, so
-it's the quickest way to exercise bootstrap. The full walkthrough, including
-Git and SSH keys, is [Local K3D cluster](../setup/local-k3d.md).
+Use the smallest of these that shows your change.
+
+### Run one package's tests
+
+They need nothing but Go:
+
+```sh
+go test ./pkg/config/parser/...
+```
+
+`make test` runs everything. The prompt tests in `e2e/prompt` take a few
+minutes of that.
+
+### Generate a config
+
+For a change to the questions or to the files they write:
 
 ```sh
 make build
 ./build/clusteraid config generate --configs-directory ./outputs/configs/local/
+```
+
+Pick `local-k3d` as the provider. Docker has to be running, but no cluster is
+created, and the repository you enter doesn't have to exist. "Create a new key"
+writes the key files to `~/.ssh`.
+
+### Bootstrap a local cluster
+
+For a change to bootstrap. The cluster runs in Docker and creates nothing in a
+cloud. It needs about 4 GB of memory and a private Git repository of your own,
+which clusteraid pushes the cluster's configuration to.
+[Local K3D cluster](../setup/local-k3d.md) shows how to set up the repository
+and its keys. With the config from the step above:
+
+```sh
 ./build/clusteraid cluster bootstrap --configs-directory ./outputs/configs/local/
 ./build/clusteraid cluster delete management --configs-directory ./outputs/configs/local/
 ```
@@ -194,25 +230,42 @@ On every pull request, [`.github/workflows/ci.yaml`](../../.github/workflows/ci.
 runs these jobs. The lint and Go jobs are skipped when the pull request changes
 nothing they check.
 
-| Job | Checks |
-|---|---|
-| `markdown-lint` | Markdown, with the rules in `.markdownlint-cli2.yaml` |
-| `yaml-lint` | YAML, with the rules in `.yamllint.yaml` |
-| `commit-message-check` | Every commit follows Conventional Commits (cocogitto) |
-| `secret-scan` | No secrets in the pull request's commits (betterleaks) |
-| `golangci-lint` | Lint |
-| `unit-tests` | `go test ./...`, then the coverage thresholds in `testcoverage.yaml` |
-| `go-build` | `go build ./...` with CGO off |
-| `dependency-licenses` | `make check-licenses`, and uploads the license report |
-| `check-k8s-eol-fresh` | `make check-k8s-eol`. Allowed to fail (`continue-on-error`) |
-| `check-kubeaid-charts` | `make check-kubeaid-charts`: clusteraid's values render with the charts of the KubeAid release it is built against |
-| `check-generated-fresh` | `make check-generated` |
-| `govulncheck` | Known vulnerable functions in the release binaries |
+| Job | Checks | Run it yourself |
+|---|---|---|
+| `markdown-lint` | Markdown, with the rules in `.markdownlint-cli2.yaml` | `npx markdownlint-cli2` |
+| `yaml-lint` | YAML, with the rules in `.yamllint.yaml` | [`yamllint --strict .`](https://yamllint.readthedocs.io/en/stable/quickstart.html) |
+| `commit-message-check` | Every commit follows Conventional Commits (cocogitto) | `cog check origin/main..HEAD` |
+| `secret-scan` | No secrets in the pull request's commits (betterleaks) | `betterleaks git --redact --config .betterleaks.toml --log-opts=origin/main..HEAD .` |
+| `golangci-lint` | Lint | `make lint` |
+| `unit-tests` | All tests, then the coverage thresholds in `testcoverage.yaml` | `make check-coverage` |
+| `go-build` | Everything builds with CGO off | `CGO_ENABLED=0 go build ./...` |
+| `dependency-licenses` | [Dependency licenses](#dependency-licenses). It also uploads the license report | `make check-licenses` |
+| `check-k8s-eol-fresh` | The built-in Kubernetes end-of-life data is current. Allowed to fail (`continue-on-error`) | `make check-k8s-eol` |
+| `check-kubeaid-charts` | clusteraid's values render with the charts of the KubeAid release it is built against | `make check-kubeaid-charts` |
+| `check-generated-fresh` | The generated files are up to date | `make check-generated` |
+| `govulncheck` | Known vulnerable functions in the release binaries | `make check-vulns` |
+
+`npx` comes with [Node.js](https://nodejs.org/). Node.js and yamllint aren't in
+the Nix shell. `cog` and `betterleaks` are, or see [Without Nix](#without-nix).
 
 [`e2e-local.yaml`](../../.github/workflows/e2e-local.yaml) bootstraps real K3D
 and k0s clusters when a pull request changes `pkg/core`, `pkg/utils/kubernetes`,
 `pkg/utils/kernel`, `e2e/local` or `e2e/compose`. It also runs every night and
 on every release tag. [e2e/README.md](../../e2e/README.md) describes the tests.
+
+### Fix a failed check
+
+- Formatting: `make format` for Go, `npx markdownlint-cli2 --fix` for Markdown.
+- The last commit message: `git commit --amend`.
+- An older commit message: `git rebase -i origin/main`, and change `pick` to
+  `reword` in front of that commit.
+- A missing sign-off: `git rebase --signoff origin/main`.
+- A real secret: revoke it first. Then take it out of the commit that added it.
+  Deleting it in a new commit isn't enough, because CI scans every commit.
+- A made-up secret in a test: put a `betterleaks:allow` comment on its line, in
+  the commit that adds the line.
+
+After an amend or a rebase, push with `git push --force-with-lease`.
 
 ## Dependency licenses
 
