@@ -49,6 +49,7 @@ func prepareRecoverCommand(ctx context.Context) error {
 	if err := configSetup.PrepareRecover(ctx, configSetup.Recovery{
 		Source:         recoverConfigSource,
 		Yes:            recoverYes,
+		Check:          func() (refusal, warning string) { return core.CheckBeforeAsking(recoverKind, recoverYes) },
 		ReadKeyBackups: core.ReadSealedSecretsKeyBackups,
 	}); err != nil {
 		return fmt.Errorf("preparing config files: %w", err)

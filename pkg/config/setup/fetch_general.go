@@ -85,6 +85,9 @@ type Recovery struct {
 	// config.ParsedSecretsConfig.
 	ReadKeyBackups func(context.Context) ([]kubernetes.SealedSecretsKeyBackup, error)
 
+	// Check says, from general.yaml alone, why the recovery can't run, or what it can't do.
+	Check func() (refusal, warning string)
+
 	// repo is kubeaid-config, once general.yaml was fetched from it.
 	repo configRepo
 }
@@ -94,6 +97,21 @@ type Recovery struct {
 func PrepareRecover(ctx context.Context, recovery Recovery) error {
 	parser.NeverMakeUpSecrets = true
 	return prepare(ctx, &recovery)
+}
+
+func (r *Recovery) checkBeforeAsking() error {
+	if r.Check == nil {
+		return nil
+	}
+	refusal, warning := r.Check()
+	if refusal != "" {
+		failure.MarkConfigMistake()
+		return errors.New(refusal)
+	}
+	if warning != "" {
+		fmt.Fprintln(os.Stderr, ui.Warning("⚠ "+warning))
+	}
+	return nil
 }
 
 // getGeneral finds general.yaml, or fetches the copy bootstrap committed to kubeaid-config.

@@ -77,6 +77,33 @@ func RecoverKindNames() string {
 	return strings.Join(names[:last], ", ") + " or " + names[last]
 }
 
+// CheckBeforeAsking says, before recover asks for keys and secrets, why a cluster without backup
+// settings can't be recovered. While something else than the whole cluster can be, it only warns.
+func CheckBeforeAsking(kind string, yes bool) (refusal, warning string) {
+	refusal = recoverRefusal()
+	if refusal == "" || kind == string(recoverKindDisasterRecovery) {
+		return refusal, ""
+	}
+	if kind != "" {
+		return "", ""
+	}
+	if yes || !stdinIsTerminal() || (controlPlaneRefusal() != "" && restoreInPlaceRefusal() != "") {
+		return refusal, ""
+	}
+	if refusal != disasterRecoveryConfigRefusal() {
+		return "", ""
+	}
+	others := "Apps' databases can still be restored, if they have backups of their own."
+	if controlPlaneRefusal() == "" {
+		others = "The control plane and apps' databases can still be restored, if they have backups of their own."
+	}
+	return "", noBackupSettings() + ", so the whole cluster can't be rebuilt.\n  " + others
+}
+
+func noBackupSettings() string {
+	return config.ParsedGeneralConfig.Cluster.Name + " has no backup settings in general.yaml (cloud.disasterRecovery)"
+}
+
 // Tests replace these.
 var (
 	mainClusterAnswersFn = mainClusterAnswers

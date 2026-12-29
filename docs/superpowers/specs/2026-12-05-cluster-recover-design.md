@@ -179,6 +179,8 @@ Then, without a `secrets.yaml`:
  ┃   Stop                     nothing was changed
 ```
 
+A cluster without `cloud.disasterRecovery` stops before the CLI asks for anything, because the whole cluster can't be rebuilt. If the kind isn't chosen yet, the CLI only warns: the control plane and apps' databases have backup settings of their own (2026-12-29).
+
 Last, the CLI checks `forkURLs.kubeaid.version` in `general.yaml`. ClusterAid no longer writes Velero's plugin images: KubeAid's velero chart loads them, but only from the release that added this. A cluster still on an older KubeAid release would get Velero with no plugin, and the restore couldn't read any backup. So the CLI stops before changing anything and names the release to move to. That move is a normal reviewed PR, best made long before a disaster.
 
 ### 1. What happened

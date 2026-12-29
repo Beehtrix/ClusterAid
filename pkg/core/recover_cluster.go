@@ -408,7 +408,7 @@ func hetznerMode() string {
 
 func disasterRecoveryConfigRefusal() string {
 	if config.ParsedGeneralConfig.Cloud.DisasterRecovery == nil {
-		return "disasterRecovery section in the config file, can't be empty"
+		return noBackupSettings() + ", so there are no backups to rebuild it from. Nothing was changed."
 	}
 	return ""
 }

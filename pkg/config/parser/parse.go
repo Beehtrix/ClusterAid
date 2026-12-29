@@ -32,12 +32,23 @@ import (
 
 // ParseGeneralConfig reads general.yaml into config.ParsedGeneralConfig, and sets its defaults.
 func ParseGeneralConfig(ctx context.Context) {
-	var err error
-	config.GeneralConfigFileContents, err = os.ReadFile(globals.GeneralConfigFilePath())
+	ReadGeneralConfig(ctx)
+	HydrateGeneralConfig(ctx)
+}
+
+// ReadGeneralConfig is the part of ParseGeneralConfig that reads only general.yaml, and no file it names.
+func ReadGeneralConfig(ctx context.Context) {
+	contents, err := os.ReadFile(globals.GeneralConfigFilePath())
 	assert.AssertConfigErrNil(ctx, err, "Failed reading general config file")
+	UseGeneralConfig(ctx, contents)
+}
+
+// UseGeneralConfig sets config.ParsedGeneralConfig from general.yaml's contents, with defaults.
+func UseGeneralConfig(ctx context.Context, contents []byte) {
+	config.GeneralConfigFileContents = contents
 
 	//nolint:musttag
-	err = yaml.Unmarshal([]byte(config.GeneralConfigFileContents), config.ParsedGeneralConfig)
+	err := yaml.Unmarshal([]byte(config.GeneralConfigFileContents), config.ParsedGeneralConfig)
 	assert.AssertConfigErrNil(ctx, withoutYAMLValues(err), "Failed unmarshalling general config")
 
 	// Set globals.CloudProviderName by detecting the underlying cloud-provider being used.
@@ -51,6 +62,11 @@ func ParseGeneralConfig(ctx context.Context) {
 	// Set defaults.
 	err = defaults.Set(config.ParsedGeneralConfig)
 	assert.AssertErrNil(ctx, err, "Failed setting defaults for parsed general config")
+}
+
+// HydrateGeneralConfig is the rest of ParseGeneralConfig: it reads the files general.yaml names.
+func HydrateGeneralConfig(ctx context.Context) {
+	var err error
 
 	// Before anything can log in to GitHub.
 	if config.ParsedGeneralConfig.Git.DisableGitHubApp {
