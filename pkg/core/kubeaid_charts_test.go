@@ -81,8 +81,8 @@ func chartTestValues(t *testing.T) *TemplateValues {
 	}
 	return &TemplateValues{
 		ClusterConfig:          cluster,
-		KeycloakDatabaseBackup: testDatabaseBackup(constants.PostgresInstanceKeycloak),
-		NetBirdDatabaseBackup:  testDatabaseBackup(constants.PostgresInstanceNetBird),
+		KeycloakDatabaseBackup: testDatabaseBackup(constants.NamespaceKeycloak, constants.PostgresInstanceKeycloak),
+		NetBirdDatabaseBackup:  testDatabaseBackup(constants.NamespaceNetBird, constants.PostgresInstanceNetBird),
 	}
 }
 

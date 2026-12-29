@@ -163,9 +163,9 @@
   <text class="s" x="652" y="550" text-anchor="end">S3 bucket</text>
   <text class="b m" x="316" y="580">velero/</text>
   <text class="s" x="316" y="596">volume data</text>
-  <text class="b m" x="316" y="614">cnpg/&lt;instance&gt;/revision-N/</text>
+  <text class="b m" x="316" y="614">cnpg/&lt;namespace&gt;/&lt;instance&gt;/revision-N/</text>
   <text class="s" x="316" y="630">point-in-time Postgres backups</text>
-  <text class="b m" x="316" y="648">cnpg/&lt;scope&gt;/logical_backups/</text>
+  <text class="b m" x="316" y="648">cnpg/&lt;namespace&gt;/&lt;instance&gt;/logical_backups/</text>
   <text class="s" x="316" y="664">nightly dumps</text>
   <!-- Arrow direction = who OPENS the connection, not which way the bytes travel. Argo CD pulls kubeaid-config, so its arrow points AT git; Velero and CloudNativePG read the backups bucket, so theirs point AT the bucket; the CLI pushes to git and downloads from the buckets, so those point at git and the buckets. Do not "correct" them. -->
   <!-- the CLI reads its config files -->

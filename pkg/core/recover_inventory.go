@@ -65,7 +65,7 @@ const barmanTimeLayout = "2006-01-02 15:04:05.999999-07:00"
 func takeDatabaseInventory(ctx context.Context, client awsServices.S3API) ([]databaseInventory, error) {
 	var inventories []databaseInventory
 	for _, database := range backedUpDatabases() {
-		inventory, err := readDatabaseInventory(ctx, client, database, databaseBackupValues(database.instance).Revision)
+		inventory, err := readDatabaseInventory(ctx, client, database, databaseBackupValues(database.namespace, database.instance).Revision)
 		if err != nil {
 			return nil, err
 		}
@@ -98,13 +98,17 @@ func readDatabaseInventory(
 	return inventory, nil
 }
 
+// ownFolder is the database's own folder in the backups bucket. It holds the revision-N folders.
+func (d backedUpDatabase) ownFolder() string {
+	if d.App != "" {
+		return d.Folder
+	}
+	return databaseFolder(d.namespace, d.instance)
+}
+
 // backupFolder is a database's point-in-time folder in the backups bucket.
 func (d backedUpDatabase) backupFolder(revision int) string {
-	folder := "cnpg/" + d.instance
-	if d.App != "" {
-		folder = d.Folder
-	}
-	return path.Join(folder, backupFolderPrefix+strconv.Itoa(revision)) + "/"
+	return path.Join(d.ownFolder(), backupFolderPrefix+strconv.Itoa(revision)) + "/"
 }
 
 func (d backedUpDatabase) backupBucket() string {

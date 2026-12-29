@@ -4,7 +4,7 @@
 package core
 
 import (
-	"fmt"
+	"path"
 
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
@@ -13,11 +13,12 @@ import (
 // DatabaseBackupValues is one database's backup settings, as its app's values file and
 // sealed Secrets render them.
 type DatabaseBackupValues struct {
-	Instance string
-	Endpoint string
-	Bucket   string
-	Region   string
-	Revision int
+	Namespace string
+	Instance  string
+	Endpoint  string
+	Bucket    string
+	Region    string
+	Revision  int
 
 	AccessKeyID     string
 	SecretAccessKey string
@@ -26,7 +27,12 @@ type DatabaseBackupValues struct {
 // DestinationPath is the database's own folder in the bucket. Its point-in-time backups go
 // to revision-N under it, and its dumps to logical_backups.
 func (d *DatabaseBackupValues) DestinationPath() string {
-	return fmt.Sprintf("s3://%s/cnpg/%s", d.Bucket, d.Instance)
+	return "s3://" + d.Bucket + "/" + databaseFolder(d.Namespace, d.Instance)
+}
+
+// databaseFolder is the folder in the backups bucket of a Postgres that ClusterAid sets up itself.
+func databaseFolder(namespace, instance string) string {
+	return path.Join("cnpg", namespace, instance)
 }
 
 // databaseBackupsEnabled reports whether general.yaml sets database backups.
@@ -35,20 +41,21 @@ func databaseBackupsEnabled() bool {
 	return disasterRecovery != nil && disasterRecovery.DatabaseBackups != nil
 }
 
-// databaseBackupValues returns the backup settings of the database with this instance name,
-// or nil when general.yaml sets no database backups.
-func databaseBackupValues(instance string) *DatabaseBackupValues {
+// databaseBackupValues returns the backup settings of the database with this namespace and
+// instance name, or nil when general.yaml sets no database backups.
+func databaseBackupValues(namespace, instance string) *DatabaseBackupValues {
 	if !databaseBackupsEnabled() {
 		return nil
 	}
 	backups := config.ParsedGeneralConfig.Cloud.DisasterRecovery.DatabaseBackups
 
 	values := &DatabaseBackupValues{
-		Instance: instance,
-		Endpoint: backups.Endpoint,
-		Bucket:   backups.BucketName,
-		Region:   backups.Region,
-		Revision: constants.DefaultDatabaseBackupRevision,
+		Namespace: namespace,
+		Instance:  instance,
+		Endpoint:  backups.Endpoint,
+		Bucket:    backups.BucketName,
+		Region:    backups.Region,
+		Revision:  constants.DefaultDatabaseBackupRevision,
 	}
 	if revision, ok := backups.Revisions[instance]; ok {
 		values.Revision = revision

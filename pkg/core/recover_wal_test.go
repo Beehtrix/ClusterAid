@@ -38,7 +38,7 @@ func TestWALPosition(t *testing.T) {
 func walInventory(t *testing.T, backups int, wal []int) databaseInventory {
 	t.Helper()
 	useRecoveryConfig(t, "42.1.0")
-	const folder = "cnpg/keycloak/revision-2/"
+	const folder = "cnpg/keycloakx/keycloak/revision-2/"
 	first := mustUTC(t, "2026-12-20T00:00:00Z")
 	objects := map[string]fakeObject{
 		folder + "wals/00000002.history": {modified: first},

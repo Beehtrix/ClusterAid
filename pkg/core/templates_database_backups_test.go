@@ -63,7 +63,7 @@ func TestDatabaseBackupValues(t *testing.T) {
 		useDisasterRecoveryConfig(t, constants.CloudProviderHetzner, vpnClusterWithManagedKeycloak(),
 			&config.DisasterRecoveryConfig{}, nil)
 
-		assert.Nil(t, databaseBackupValues(constants.PostgresInstanceKeycloak))
+		assert.Nil(t, databaseBackupValues(constants.NamespaceKeycloak, constants.PostgresInstanceKeycloak))
 	})
 
 	t.Run("defaults to revision 1 and us-east-1", func(t *testing.T) {
@@ -71,11 +71,11 @@ func TestDatabaseBackupValues(t *testing.T) {
 			&config.DisasterRecoveryConfig{DatabaseBackups: &config.DatabaseBackupsConfig{BucketName: testBackupsBucket}},
 			databaseBackupKeys())
 
-		values := databaseBackupValues(constants.PostgresInstanceNetBird)
+		values := databaseBackupValues(constants.NamespaceNetBird, constants.PostgresInstanceNetBird)
 		require.NotNil(t, values)
 		assert.Equal(t, 1, values.Revision)
 		assert.Equal(t, constants.DefaultS3Region, values.Region)
-		assert.Equal(t, "s3://demo-backups/cnpg/netbird", values.DestinationPath())
+		assert.Equal(t, "s3://demo-backups/cnpg/netbird/netbird", values.DestinationPath())
 		assert.Equal(t, "test-id", values.AccessKeyID)
 		assert.Equal(t, "test-secret", values.SecretAccessKey)
 	})
@@ -88,13 +88,14 @@ func TestDatabaseBackupValues(t *testing.T) {
 			}},
 			databaseBackupKeys())
 
-		assert.Equal(t, 4, databaseBackupValues(constants.PostgresInstanceKeycloak).Revision)
-		assert.Equal(t, 1, databaseBackupValues(constants.PostgresInstanceNetBird).Revision)
+		assert.Equal(t, 4, databaseBackupValues(constants.NamespaceKeycloak, constants.PostgresInstanceKeycloak).Revision)
+		assert.Equal(t, 1, databaseBackupValues(constants.NamespaceNetBird, constants.PostgresInstanceNetBird).Revision)
 	})
 }
 
-func testDatabaseBackup(instance string) *DatabaseBackupValues {
+func testDatabaseBackup(namespace, instance string) *DatabaseBackupValues {
 	return &DatabaseBackupValues{
+		Namespace:       namespace,
 		Instance:        instance,
 		Endpoint:        testBackupsEndpoint,
 		Bucket:          testBackupsBucket,
@@ -117,29 +118,35 @@ func postgresValues(t *testing.T, path string, tv *TemplateValues) map[string]an
 // databases up to their own folders, under the keys kubeaid-addons reads.
 func TestDatabaseBackupAppValues(t *testing.T) {
 	apps := []struct {
-		name     string
-		path     string
-		instance string
-		set      func(*TemplateValues, *DatabaseBackupValues)
+		name      string
+		path      string
+		namespace string
+		instance  string
+		folder    string
+		set       func(*TemplateValues, *DatabaseBackupValues)
 	}{
 		{
-			name:     "keycloakx",
-			path:     "templates/argocd-apps/values-keycloakx.yaml.tmpl",
-			instance: constants.PostgresInstanceKeycloak,
-			set:      func(tv *TemplateValues, b *DatabaseBackupValues) { tv.KeycloakDatabaseBackup = b },
+			name:      "keycloakx",
+			path:      "templates/argocd-apps/values-keycloakx.yaml.tmpl",
+			namespace: constants.NamespaceKeycloak,
+			instance:  constants.PostgresInstanceKeycloak,
+			folder:    "keycloakx/keycloak",
+			set:       func(tv *TemplateValues, b *DatabaseBackupValues) { tv.KeycloakDatabaseBackup = b },
 		},
 		{
-			name:     "netbird",
-			path:     "templates/argocd-apps/values-netbird.yaml.tmpl",
-			instance: constants.PostgresInstanceNetBird,
-			set:      func(tv *TemplateValues, b *DatabaseBackupValues) { tv.NetBirdDatabaseBackup = b },
+			name:      "netbird",
+			path:      "templates/argocd-apps/values-netbird.yaml.tmpl",
+			namespace: constants.NamespaceNetBird,
+			instance:  constants.PostgresInstanceNetBird,
+			folder:    "netbird/netbird",
+			set:       func(tv *TemplateValues, b *DatabaseBackupValues) { tv.NetBirdDatabaseBackup = b },
 		},
 	}
 
 	for _, app := range apps {
 		t.Run(app.name+" with database backups", func(t *testing.T) {
 			tv := &TemplateValues{ClusterConfig: vpnClusterWithManagedKeycloak()}
-			app.set(tv, testDatabaseBackup(app.instance))
+			app.set(tv, testDatabaseBackup(app.namespace, app.instance))
 
 			postgresql := postgresValues(t, app.path, tv)
 			assert.InDelta(t, 3, postgresql["revision"], 0)
@@ -147,7 +154,7 @@ func TestDatabaseBackupAppValues(t *testing.T) {
 			backups := subMap(t, postgresql, "backups")
 			assert.Equal(t, true, backups["enabled"])
 			assert.Equal(t, "aws", backups["provider"])
-			assert.Equal(t, "s3://demo-backups/cnpg/"+app.instance, backups["destinationPath"])
+			assert.Equal(t, "s3://demo-backups/cnpg/"+app.folder, backups["destinationPath"])
 			assert.Equal(t, testBackupsEndpoint, backups["endpointURL"])
 			// CNPG schedules have a seconds field.
 			assert.Equal(t, "0 0 2 * * *", backups["schedule"])
@@ -159,12 +166,12 @@ func TestDatabaseBackupAppValues(t *testing.T) {
 			assert.Equal(t, testBackupsBucket, dumps["s3bucket"])
 			assert.Equal(t, testBackupsEndpoint, dumps["s3endpoint"])
 			assert.Equal(t, constants.DefaultS3Region, dumps["s3region"])
-			// The dumps land in cnpg/<instance>/logical_backups, beside the point-in-time folders.
-			assert.Equal(t, app.instance, dumps["s3bucketscopesuffix"])
+			// The dumps land in cnpg/<namespace>/<instance>/logical_backups, beside the point-in-time folders.
+			assert.Equal(t, app.folder, dumps["s3bucketscopesuffix"])
 		})
 
 		t.Run(app.name+" on AWS leaves the endpoint out", func(t *testing.T) {
-			backup := testDatabaseBackup(app.instance)
+			backup := testDatabaseBackup(app.namespace, app.instance)
 			backup.Endpoint = ""
 			tv := &TemplateValues{ClusterConfig: vpnClusterWithManagedKeycloak()}
 			app.set(tv, backup)
@@ -208,8 +215,8 @@ func TestSealedSecretsKeyBackupWithStaticKeys(t *testing.T) {
 func TestBackupKeySecrets(t *testing.T) {
 	keys := &config.S3Credentials{AccessKeyID: "test-id", SecretAccessKey: "test-secret"}
 	tv := &TemplateValues{
-		KeycloakDatabaseBackup:  testDatabaseBackup(constants.PostgresInstanceKeycloak),
-		NetBirdDatabaseBackup:   testDatabaseBackup(constants.PostgresInstanceNetBird),
+		KeycloakDatabaseBackup:  testDatabaseBackup(constants.NamespaceKeycloak, constants.PostgresInstanceKeycloak),
+		NetBirdDatabaseBackup:   testDatabaseBackup(constants.NamespaceNetBird, constants.PostgresInstanceNetBird),
 		SealedSecretsBackupKeys: keys,
 	}
 

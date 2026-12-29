@@ -252,11 +252,12 @@ func ago(age time.Duration) string {
 // backupsNote says what the list of restore points leaves out, or "".
 func backupsNote(inventory databaseInventory) string {
 	count := len(inventory.BaseBackups)
+	folder := strings.TrimSuffix(inventory.backupFolder(inventory.Revision), "/")
 	if count == 0 && inventory.Unusable > 0 {
-		return fmt.Sprintf("No backup in cnpg/%s/revision-%d has all the log files it needs.", inventory.instance, inventory.Revision)
+		return fmt.Sprintf("No backup in %s has all the log files it needs.", folder)
 	}
 	if count == 0 {
-		return fmt.Sprintf("There's no finished backup in cnpg/%s/revision-%d.", inventory.instance, inventory.Revision)
+		return fmt.Sprintf("There's no finished backup in %s.", folder)
 	}
 	if inventory.Gap {
 		return "Log files are missing after " + shortTime(inventory.Latest) + ": what was written later can't be restored."

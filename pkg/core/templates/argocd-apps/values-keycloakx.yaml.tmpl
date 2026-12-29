@@ -41,7 +41,7 @@ global:
       s3endpoint: {{ . }}
       {{- end }}
       s3region: {{ .Region }}
-      s3bucketscopesuffix: {{ .Instance }}
+      s3bucketscopesuffix: {{ .Namespace }}/{{ .Instance }}
       retention: 30 days
       pgversion: "18"
 {{- else }}

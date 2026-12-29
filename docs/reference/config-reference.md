@@ -459,13 +459,13 @@ byoh and local: with more than one, clusteraid uses the first in that order.</p>
 ## DatabaseBackupsConfig
 
 <p>DatabaseBackupsConfig is the bucket each database backs up to, in its own folder
-cnpg/<instance>/: point-in-time backups (base backups and WAL) in revision-N/, and
+cnpg/<namespace>/<instance>/: point-in-time backups (base backups and WAL) in revision-N/, and
 nightly dumps in logical_backups/.</p>
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | endpoint | `string` |  | Endpoint is the URL of the S3 store, such as https://s3.example.com. Empty means AWS.<br> |
-| bucketName | `string` |  |  |
+| bucketName | `string` |  | BucketName is the bucket. Give each cluster its own: their folders have the same names.<br> |
 | region | `string` |  | Region is the bucket's region. Empty means us-east-1.<br> |
 | revisions | `map[string]int` |  | Revisions is the point-in-time folder, revision-N, each database archives into,<br>by instance name (keycloak, netbird). A database missing here uses 1. Recovery<br>raises it, because a new database refuses to archive into a folder that holds backups.<br> |
 

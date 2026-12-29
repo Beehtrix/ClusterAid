@@ -84,12 +84,8 @@ func drillBucketIn(live *config.GeneralConfig, database backedUpDatabase) backup
 
 // drillDestination is the folder that holds the database's revision-N folders.
 func drillDestination(live *config.GeneralConfig, database backedUpDatabase) string {
-	folder := "cnpg/" + database.instance
-	if database.App != "" {
-		folder = database.Folder
-	}
 	destination := "s3://" + drillBucketIn(live, database).name
-	if folder != "" {
+	if folder := database.ownFolder(); folder != "" {
 		destination += "/" + folder
 	}
 	return destination

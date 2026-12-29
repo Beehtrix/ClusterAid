@@ -648,8 +648,9 @@ What goes where:
  demo-backups
  ├─ velero/                        Velero, in its own folder
  └─ cnpg/
-    ├─ <instance>/revision-N/      point in time: base backups and WAL
-    └─ <scope>/logical_backups/    nightly dumps (kubeaid-addons' own layout)
+    └─ <namespace>/<instance>/
+       ├─ revision-N/              point in time: base backups and WAL
+       └─ logical_backups/         nightly dumps
 
  demo-sealed-secrets
  └─ <YYYYMMDD>.gz                  sealed-secrets keys, gzipped (not encrypted in v1)
@@ -659,7 +660,7 @@ What goes where:
 - ClusterAid writes only Velero's storage locations (`provider: aws` and the endpoint, for any S3 store). KubeAid's velero chart loads the plugin that provider names, so no plugin version lives in the CLI.
 - The CLI tells the operator to keep a copy of `secrets.yaml` outside the laptop, such as in a password store. Recovery on another machine asks for its values, and the secrets bootstrap generated can't be made up again.
 - Bootstrap seals the bucket keys into kubeaid-config. It then turns on the sealed-secrets key backup, a nightly Velero backup with the data mover, and point-in-time backups plus nightly dumps for the NetBird and Keycloak databases it sets up, each with an alert (see Decided). Today the CLI never turns the key backup on (it doesn't set the chart's `backup.enabled`), NetBird's backups are switched off in the CLI's values, and Keycloak's use the chart's AWS-only defaults.
-- Each database gets its own folder under `cnpg/`. Two databases in one folder would archive into the same `revision-N` and break each other's backups.
+- Each database gets its own folder under `cnpg/`, named after its namespace and instance: `cnpg/keycloakx/keycloak/` and `cnpg/netbird/netbird/`. Two databases in one folder would archive into the same `revision-N` and break each other's backups. For the same reason, each cluster needs its own bucket.
 - Other apps' databases stay set per app, in each app's values. If one backs up to either of these buckets, recovery reuses those keys; otherwise it asks.
 
 ## Per provider
