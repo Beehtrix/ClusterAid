@@ -481,25 +481,101 @@ KubeAid uses the **app-of-apps** pattern. A single "root" ArgoCD Application man
 
 ```mermaid
 %%{init: {'flowchart': {'htmlLabels': false}}}%%
-flowchart TD
-  root["root (app-of-apps)"] --> argocd["argocd"]
-  root --> caphc["capi-cluster"]
-  root --> sealed["sealed-secrets"]
-  root --> cert["cert-manager"]
-  root --> cil["cilium"]
-  root --> kp["kube-prometheus"]
-  root --> rook["rook-ceph"]
-  root --> vel["velero"]
-  root --> hr["hetzner-robot (Hetzner only)"]
-  root --> ca["cluster-autoscaler"]
-  root --> snap["snapshot-controller"]
-  root --> csi["CSI driver (provider-specific)"]
+flowchart LR
+  root["root (app-of-apps)"]
 
-  classDef root fill:#eef2ff,stroke:#4f46e5,color:#1e1b4b;
-  classDef app fill:#ecfeff,stroke:#0891b2,color:#083344;
-  class root root;
-  class argocd,caphc,sealed,cert,cil,kp,rook,vel,hr,ca,snap,csi app;
+  subgraph core["Core"]
+    direction LR
+    argocd["argocd"]
+    sealed["sealed-secrets"]
+    cert["cert-manager"]
+    secrets["secrets"]
+    cilium["cilium"]
+    capiop["cluster-api-operator"]
+    capi["capi-cluster"]
+    prom["kube-prometheus"]
+    k8scfg["k8s-configs"]
+    argocd ~~~ sealed ~~~ cert ~~~ secrets ~~~ cilium ~~~ capiop ~~~ capi ~~~ prom ~~~ k8scfg
+  end
+
+  subgraph aws["AWS"]
+    direction LR
+    ccmaws["ccm-aws"]
+    ebs["aws-ebs-csi-driver"]
+    kube2iam["kube2iam"]
+    ccmaws ~~~ ebs ~~~ kube2iam
+  end
+
+  subgraph azure["Azure"]
+    direction LR
+    ccmazure["ccm-azure"]
+    azdisk["azuredisk-csi-driver"]
+    azwi["azure-workload-identity-webhook"]
+    xp["crossplane"]
+    xpprov["crossplane-provider"]
+    infra["infrastructure"]
+    ccmazure ~~~ azdisk ~~~ azwi ~~~ xp ~~~ xpprov ~~~ infra
+  end
+
+  subgraph hetzner["Hetzner"]
+    direction LR
+    ccmhcloud["ccm-hcloud"]
+    ccmhetzner["ccm-hetzner"]
+    hcsi["hcloud-csi-driver"]
+    robot["hetzner-robot"]
+    fip["hcloud-fip-controller"]
+    csrapprover["kubelet-csr-approver"]
+    ccmhcloud ~~~ ccmhetzner ~~~ hcsi ~~~ robot ~~~ fip ~~~ csrapprover
+  end
+
+  subgraph storage["Storage, scaling & backup"]
+    direction LR
+    autoscaler["cluster-autoscaler"]
+    snap["snapshot-controller"]
+    velero["velero"]
+    rook["rook-ceph"]
+    localpv["localpv-provisioner"]
+    autoscaler ~~~ snap ~~~ velero ~~~ rook ~~~ localpv
+  end
+
+  subgraph security["Security & fleet"]
+    direction LR
+    agent["kubeaid-agent"]
+    trivy["trivy-operator"]
+    vchecker["version-checker"]
+    tetragon["tetragon"]
+    agent ~~~ trivy ~~~ vchecker ~~~ tetragon
+  end
+
+  subgraph edge["Ingress, identity & VPN"]
+    direction LR
+    traefik["traefik"]
+    traefikint["traefik-internal"]
+    cnpg["cloudnative-pg"]
+    keycloak["keycloakx"]
+    netbird["netbird"]
+    nbop["netbird-operator"]
+    traefik ~~~ traefikint ~~~ cnpg ~~~ keycloak ~~~ netbird ~~~ nbop
+  end
+
+  root --> core
+  root --> aws
+  root --> azure
+  root --> hetzner
+  root --> storage
+  root --> security
+  root --> edge
+
+  classDef rootNode fill:#eef2ff,stroke:#4f46e5,color:#1e1b4b;
+  classDef app fill:#ecfeff,stroke:#0891b2,stroke-width:2px,color:#083344;
+  classDef optional fill:#ffffff,stroke:#64748b,stroke-width:1.5px,stroke-dasharray:6 4,color:#334155;
+
+  class root rootNode;
+  class argocd,sealed,cert,secrets app;
+  class cilium,capiop,capi,prom,k8scfg,ccmaws,ebs,kube2iam,ccmazure,azdisk,azwi,xp,xpprov,infra,ccmhcloud,ccmhetzner,hcsi,robot,fip,csrapprover,autoscaler,snap,velero,rook,localpv,agent,trivy,vchecker,tetragon,traefik,traefikint,cnpg,keycloak,netbird,nbop optional;
 ```
+
+Solid apps run on every cluster. Dashed ones depend on the provider or the config. Bare metal, BYOH and Local add no apps of their own.
 
 **Why app-of-apps?** Operators only hand ArgoCD one manifest (`root`); every other addon is reconciled transitively. Enabling or disabling an addon is a one-line flip in `general.yaml`.
 
