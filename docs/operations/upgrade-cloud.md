@@ -12,8 +12,8 @@ For the others:
 
 > [!IMPORTANT]
 > On self-managed AWS and Azure, `cluster upgrade` needs a clusteraid release
-> newer than `v0.35.0`. Older ones stop while they write the new machine image
-> into `values-capi-cluster.yaml`, before anything is pushed or changed.
+> newer than `v0.35.0`. Upgrades on Hetzner are still in progress and not ready
+> for general use.
 
 ## What you change
 
@@ -23,7 +23,7 @@ provider.
 
 | Provider | Kubernetes version | Machine image |
 |---|---|---|
-| AWS | `cluster.k8sVersion` | `cloud.aws.controlPlane.ami.id`. It's used for the control plane and for every node group: a node group's own `ami` is not used by the upgrade |
+| AWS | `cluster.k8sVersion` | `cloud.aws.controlPlane.ami.id`, and `ami.id` of each group in `cloud.aws.nodeGroups`. Build [AMIs with the new version](../setup/aws.md#machine-images) first |
 | Azure | `cluster.k8sVersion` | `cloud.azure.canonicalUbuntuImage.offer` |
 | Hetzner | `cluster.k8sVersion` | `cloud.hetzner.hcloud.imageName` for HCloud servers, `cloud.hetzner.bareMetal.installImage.imagePath` for a bare metal control plane |
 | BYOH | `cluster.k8sVersion`, a version Platform9 has a bundle for | None. BYOH installs the version's bundle on each server |
@@ -113,15 +113,9 @@ recreates the machine template, syncs the node group's `KubeadmConfigTemplate`
 and `MachineDeployment`, and starts a rollout. Cluster API replaces the
 group's machines with new ones.
 
-On Hetzner, the dedicated-server groups (`nodeGroups.bareMetal`) have no
-`MachineDeployment` or machine template: KubeAid creates one `Machine` per
-server. `cluster upgrade` stops at the first of them with `Failed updating
-MachineTemplate for node group`, after the control plane and the HCloud groups
-have started rolling, so it doesn't upgrade dedicated-server workers.
-
-On Azure, clusteraid only recreates the control plane's
-`AzureMachineTemplate` with the new image offer. The node groups get the new
-Kubernetes version, but keep the image they were created with.
+On Hetzner this covers the HCloud groups, not the dedicated-server workers
+(`nodeGroups.bareMetal`). Those are single `Machine` objects, with no
+`MachineDeployment` to roll.
 
 Every machine is replaced, not updated in place. On Hetzner bare metal that
 means each control plane server is reinstalled with the image in `imagePath`.
@@ -165,7 +159,11 @@ Every node should be `Ready` at the new version.
 Find out how far it got:
 
 - The machines are rolling: let Cluster API finish. It carries on without
-  clusteraid, and nothing needs running again.
+  clusteraid. On AWS, Azure and Hetzner nothing needs running again once
+  clusteraid has started the rollout of every node group. BYOH starts the node
+  groups one after the other, so if clusteraid stopped before the last one, run
+  `clusteraid cluster upgrade` again. Servers already at the new version are
+  left alone.
 - clusteraid stopped while it waited for the pull request, or before the
   rollouts started: merge the pull request if it isn't merged yet, then run
   `clusteraid cluster upgrade` again. The values file already has the new
@@ -178,7 +176,8 @@ Find out how far it got:
   from kubeaid-config, then run the upgrade again.
 - BYOH stopped waiting for a rollout after 90 minutes: Cluster API is still
   working on it. Check the machines and the agent log on the server
-  (`/var/log/pf9/byoh/byoh-agent.log`).
+  (`/var/log/pf9/byoh/byoh-agent.log`). Once that rollout is done, run the
+  upgrade again for the remaining node groups.
 
 A machine that stays in `Provisioning` or `Deleting` is a Cluster API problem.
 Its events say why:
