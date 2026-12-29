@@ -16,9 +16,9 @@ to its backups. On Azure, making the copy would take away the live cluster's acc
 
 The drill asks whether to start the apps in the copy too. "Databases only" is the default. For the apps it needs:
 
-- **A DNS zone that isn't the live cluster's**, on Cloudflare under exactly that name. `keycloak.example.com` answers as
+- A DNS zone that isn't the live cluster's, on Cloudflare under exactly that name. `keycloak.example.com` answers as
   `keycloak.<the copy's zone>`. The drill refuses a live zone, and any zone above or below one.
-- **A Cloudflare API token for that zone only**, with Zone Read and DNS Edit. The drill refuses a live token, and one that
+- A Cloudflare API token for that zone only, with Zone Read and DNS Edit. The drill refuses a live token, and one that
   can see a live zone.
 
 It then renders the live apps and moves their names to the new zone. If a live name, a live bucket or a live token is
@@ -51,14 +51,14 @@ them before you delete it.
 
 ## What the copy can reach
 
-- **It holds the live Hetzner API token.** The copy's servers are made in the live project, and Hetzner tokens cover a
+- It holds the live Hetzner API token. The copy's servers are made in the live project, and Hetzner tokens cover a
   whole project.
-- **Its Kubernetes API is on the internet**, behind login, and the copy holds the live data. Delete the drill when
+- Its Kubernetes API is on the internet, behind login, and the copy holds the live data. Delete the drill when
   you're done with it.
-- **It holds keys to each bucket it restores from.** The drill asks for keys that can only read it. Without such keys it
+- It holds keys to each bucket it restores from. The drill asks for keys that can only read it. Without such keys it
   uses the live ones, which can also write, once you type the live cluster's name. If the live keys can't read an app's
   bucket and you have no others, its database is listed and the drill goes on.
-- **It holds Argo CD's deploy keys**, for `kubeaid-config` and for a private KubeAid fork. The drill refuses to start
+- It holds Argo CD's deploy keys, for `kubeaid-config` and for a private KubeAid fork. The drill refuses to start
   when one of them can push. See [Git and SSH keys](../setup/git-ssh-keys.md).
 
 ## Deleting it
