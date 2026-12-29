@@ -24,8 +24,10 @@ For how the pieces fit together, see
 | Public interface of the kube-apiserver load balancer | HCloud | Turned off at the end of bootstrap, once the NetBird API key is set. Reach the API through the NetBird mesh. A single-node cluster has no such load balancer |
 | Traefik ingress load balancer | HCloud | Public. This is how you reach the Keycloak and NetBird pages |
 
-Nothing else needs the public kube-apiserver any more, so once step 4 works
-you can drop the kubectl context bootstrap used.
+Nothing else needs the public kube-apiserver any more. Once step 4 works, use
+that kubeconfig for daily work, but keep the one bootstrap wrote,
+`~/.config/clusteraid/<cluster>/kubeconfigs/main.yaml`. clusteraid finds the
+cluster with it. Without the file, the next bootstrap builds a new cluster.
 
 ## Before the panel: the NetBird API key
 
@@ -36,11 +38,12 @@ steps:
 
 1. Create a Keycloak user, as in [step 1](#1-sign-in-to-keycloak-and-create-the-first-user).
    The NetBird dashboard signs you in through Keycloak.
-2. In the NetBird dashboard, go to **Team > Service Users**, and create a
-   service user with the **Admin** role.
-3. In its row, open **Tokens** and generate a token. It's shown only once.
-4. With a mesh domain set, go to **Networks > DNS zones**, and create a zone
-   for it.
+2. In the NetBird dashboard, go to **Users**, open the **Service Users** tab, and
+   create a service user with the **Admin** role.
+3. Open the new user and click **Create Access Token**. Set **Expires in** to 365
+   days, the longest it takes, and note the date: the operator needs a new token
+   by then. The token is shown only once.
+4. With a mesh domain set, go to **DNS > Zones**, and create a zone for it.
 
 Then pick one of:
 
@@ -119,7 +122,7 @@ its groups from the Keycloak `groups` claim, so the names can be the same.
 
 For mesh access, in the NetBird dashboard at `https://netbird.<vpn-dns>/`:
 
-1. Go to **Settings > Groups**, and turn on **JWT group sync**.
+1. Go to **Settings > Groups**, and turn on **Enable JWT group sync**.
 2. Set **JWT claim** to `groups`.
 3. Set **JWT allow groups** to the Keycloak groups you want to admit, such as
    `mesh-users`. NetBird Management then rejects `netbird up` for anyone whose
@@ -141,15 +144,18 @@ cluster:
           clusterRole: view
 ```
 
-Run `clusteraid cluster bootstrap` again to render it into kubeaid-config.
-You can also write a `ClusterRoleBinding` with a `Group` subject named after
+Run `clusteraid cluster bootstrap` again to render it into kubeaid-config. It
+needs to reach the API server, so turn the load balancer's public interface on
+first, as in [path 3](#path-3-turn-the-load-balancers-public-interface-back-on).
+Bootstrap turns it off again at the end. A single-node cluster doesn't need
+this. You can also write a `ClusterRoleBinding` with a `Group` subject named after
 the NetBird group yourself, and keep it in kubeaid-config.
 
 ## 3. Join the NetBird mesh
 
 On every machine that should be on the mesh:
 
-1. Install the [NetBird client](https://docs.netbird.io/how-to/installation).
+1. Install the [NetBird client](https://docs.netbird.io/get-started/install).
 2. Run:
 
    ```sh
@@ -170,8 +176,9 @@ On every machine that should be on the mesh:
 the URL on any machine with a browser, sign in and enter the code.
 
 For unattended joins (CI, baked images), create a setup key in the NetBird
-dashboard (**Settings > Setup Keys > New Setup Key**) and run
-`netbird up --setup-key <key>`. Setup keys skip OIDC entirely.
+dashboard (**Settings > Setup Keys > Create Setup Key**) and run
+`netbird up --management-url https://netbird.<vpn-dns> --setup-key <key>`. Setup
+keys skip OIDC entirely.
 
 ## 4. Use kubectl over the mesh
 
@@ -395,5 +402,5 @@ kubectl auth can-i --list --as=test --as-group=<your-netbird-group>
 ### `netbird up` works, but the peer can't see other peers
 
 Being on the mesh isn't enough: NetBird's access control policies decide which
-peers can reach which. Check **Access Control > Policies** and **Network Routes** in the
-NetBird dashboard.
+peers can reach which. Check **Access Control > Policies** and
+**Network Routing > Routes** in the NetBird dashboard.
