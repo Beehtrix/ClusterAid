@@ -46,7 +46,13 @@ You need:
   ```
 
   The `appId` it prints is the client ID and the `password` is the client
-  secret. Both go into `secrets.yaml`.
+  secret. Both go into `secrets.yaml`. The secret expires after one year. To
+  renew it, run this, put the new `password` in `secrets.yaml` and run
+  `clusteraid cluster bootstrap` again:
+
+  ```sh
+  az ad sp credential reset --id <client-id> --append
+  ```
 
 For a self-managed cluster you also need:
 
@@ -57,9 +63,9 @@ For a self-managed cluster you also need:
   ssh-keygen -t rsa -b 4096 -f ~/.ssh/azure-oidc-issuer -N ""
   ```
 
-- An RSA SSH public key for the VMs. Azure only accepts RSA keys when it
-  creates a VM. If your Argo CD deploy key is RSA, its public half is used
-  and you aren't asked. The keys `config generate` creates are ed25519.
+- An RSA SSH public key for the VMs, the only type `config generate` takes for
+  them. If your Argo CD deploy key is RSA, its public half is used and you
+  aren't asked. The keys `config generate` creates are ed25519.
 
 ### Service principal permissions
 
@@ -73,11 +79,11 @@ Grant the service principal one of those on the subscription as well.
 On AKS, Crossplane doesn't run, so these role assignments aren't made.
 
 > [!IMPORTANT]
-> Use a subscription without another self-managed KubeAid cluster. KubeAid
-> gives the role assignments fixed IDs, so a second cluster in the same
-> subscription clashes with the first. The same happens when you build a
-> cluster again before you've removed the role assignments the old one left
-> behind, see [Delete the cluster](#delete-the-cluster).
+> Use a tenant without another self-managed KubeAid cluster. KubeAid gives the
+> role assignments fixed IDs, and Azure wants those to be unique in the whole
+> tenant, so a second subscription isn't enough. Before you build a cluster
+> again, remove the role assignments the old one left behind, see
+> [Delete the cluster](#delete-the-cluster).
 
 AKS clusters need one preview feature registered on the subscription first,
 because KubeAid's AKS control plane sets the kube-proxy configuration through
@@ -86,6 +92,14 @@ it:
 ```sh
 az feature register --namespace Microsoft.ContainerService \
   --name KubeProxyConfigurationPreview
+az feature show --namespace Microsoft.ContainerService \
+  --name KubeProxyConfigurationPreview --query properties.state -o tsv
+```
+
+This takes a few minutes. Repeat the second command until it prints
+`Registered`, then run:
+
+```sh
 az provider register --namespace Microsoft.ContainerService
 ```
 
@@ -250,8 +264,15 @@ cloud:
 
 With `aks: true`, validation refuses `controlPlane`, `sshPublicKey`,
 `canonicalUbuntuImage`, `storageAccount`, `workloadIdentity`,
-`aadApplication` and `cloud.disasterRecovery`. AKS nodes have no SSH key; use
-`az aks command invoke` to run commands on them.
+`aadApplication` and `cloud.disasterRecovery`. AKS nodes have no SSH key. To get
+a shell on one, start a debug pod and switch to the node's file system:
+
+```sh
+kubectl debug node/<node> -it --image=mcr.microsoft.com/azurelinux/busybox:1.36
+chroot /host
+```
+
+Delete the `node-debugger-...` pod when you're done.
 
 Node groups become agent pools. The first one is the System pool, and AKS's
 own autoscaler scales each pool between `minSize` and `maxSize`. Each name
@@ -261,6 +282,33 @@ out.
 
 Azure runs the cloud controller, disk drivers and snapshot controller on AKS,
 so clusteraid installs none of them.
+
+### Storage
+
+AKS brings its own StorageClasses. The default one creates Azure Standard SSD
+disks.
+
+Self-managed clusters get the Azure Disk CSI driver. Add a StorageClass after
+bootstrap, before you run anything that needs a PersistentVolumeClaim. Save this
+as `storage-class.yaml`:
+
+```yaml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: managed-csi
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: disk.csi.azure.com
+parameters:
+  skuName: StandardSSD_LRS
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+```
+
+```sh
+kubectl apply -f storage-class.yaml
+```
 
 ## Check the config
 
@@ -369,6 +417,26 @@ and the Sealed Secrets backup job use the names from `general.yaml`.
 
 With it, Crossplane also creates the backup storage, bootstrap installs
 Velero, and it takes the first backups before it finishes.
+
+To back up the data in your volumes, Velero takes disk snapshots and needs a
+`VolumeSnapshotClass` for them. Save this as `velero-snapshot-class.yaml` after
+bootstrap:
+
+```yaml
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshotClass
+metadata:
+  name: velero-snapshots
+  labels:
+    velero.io/csi-volumesnapshot-class: "true"
+driver: disk.csi.azure.com
+deletionPolicy: Retain
+```
+
+```sh
+kubectl apply -f velero-snapshot-class.yaml
+```
+
 `clusteraid cluster recover` rebuilds a cluster from them; see
 [Rebuild a cluster from its backups](../operations/rebuild-a-cluster.md). AKS
 clusters support neither yet.
@@ -377,7 +445,7 @@ clusters support neither yet.
 
 > [!IMPORTANT]
 > Upgrading a self-managed Azure cluster needs a clusteraid release newer than
-> `v0.35.0`. Older ones stop before they change the cluster.
+> `v0.35.0`.
 
 See [Upgrade a cloud cluster](../operations/upgrade-cloud.md). `cluster
 upgrade` refuses AKS clusters: you change `global.kubernetes.version` in
@@ -409,7 +477,7 @@ and delete the resource group yourself when it holds nothing you need. The
 `capi` identity's Contributor role, and with disaster recovery the `velero`
 identity's Storage Blob Data Owner role, are assigned on the subscription,
 outside the resource group. Remove them too, or the next self-managed cluster in
-this subscription fails on them:
+this tenant fails on them:
 
 ```sh
 az role assignment list --scope /subscriptions/<subscription-id> -o table
