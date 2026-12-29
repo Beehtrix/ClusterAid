@@ -5,7 +5,7 @@ covers both control plane choices:
 
 | Choice | `cloud.aws.eks` | Who runs the control plane | Workers |
 |---|---|---|---|
-| Self-managed | `false` (default) | You: kubeadm on EC2, created by Cluster API | EC2 machine deployments, Ubuntu AMIs you choose |
+| Self-managed | `false` (default) | You: kubeadm on EC2, created by Cluster API | EC2 machine deployments, on AMIs you build |
 | EKS | `true` | AWS | EC2 machine deployments on EKS Amazon Linux 2023 AMIs that Cluster API picks |
 
 For what happens under the hood, see [How clusteraid works](../architecture/architecture.md).
@@ -33,8 +33,9 @@ You need:
   create it with you and adds its deploy keys. Elsewhere, create it empty
   first. See [Git and SSH keys](git-ssh-keys.md).
 - An AWS account and credentials for it.
-- For a self-managed cluster, an EC2 key pair in the region you'll use.
-  clusteraid doesn't create it.
+- An EC2 key pair in the region you'll use, see [EC2 key pair](#ec2-key-pair).
+- For a self-managed cluster, two AMIs with Kubernetes in them, see
+  [Machine images](#machine-images).
 
 ### AWS credentials
 
@@ -90,6 +91,52 @@ The credentials also go into the cluster, as a Sealed Secret that CAPA reads:
   expire, such as SSO session tokens, will stop CAPA from managing the
   cluster once they do.
 
+### EC2 key pair
+
+On a self-managed cluster the key pair can have any name: `config generate`
+asks for it. On EKS it has to be called `default`, because Cluster API uses
+that name for the bastion host and the workers. Upload your public key under
+the name you need:
+
+```sh
+export AWS_PROFILE=acme-prod   # not needed if you exported the keys above
+aws ec2 import-key-pair --region eu-west-1 --key-name default \
+  --public-key-material fileb://~/.ssh/id_ed25519.pub
+```
+
+### Machine images
+
+Skip this for EKS. The machines of a self-managed cluster start from an AMI
+that already has containerd, kubeadm and kubelet in it, at exactly the version
+in `cluster.k8sVersion`, and the AWS CLI. A plain Ubuntu AMI has none of these.
+Build your AMIs with the Kubernetes
+[image-builder](https://image-builder.sigs.k8s.io/capi/providers/aws), in the
+same shell, so that it finds your AWS credentials:
+
+```sh
+git clone https://github.com/kubernetes-sigs/image-builder
+cd image-builder/images/capi
+make deps-ami
+
+cat > k8s.json <<EOF
+{
+  "kubernetes_semver": "v1.36.5",
+  "kubernetes_series": "v1.36",
+  "kubernetes_deb_version": "1.36.5-1.1",
+  "aws_region": "eu-west-1",
+  "ami_regions": "eu-west-1",
+  "ami_groups": "",
+  "snapshot_groups": ""
+}
+EOF
+
+PACKER_VAR_FILES=k8s.json make build-ami-ubuntu-2404-arm64   # t4g control plane
+PACKER_VAR_FILES=k8s.json make build-ami-ubuntu-2404         # c6i workers
+```
+
+Each build prints its AMI ID at the end. The two empty `groups` values keep the
+AMIs private to your account. Build new ones for every Kubernetes upgrade.
+
 ## What gets created in your account
 
 | Created by | What | Left behind by `cluster delete main` |
@@ -101,7 +148,9 @@ The credentials also go into the cluster, as a Sealed Secret that CAPA reads:
 | clusteraid, only with `cloud.disasterRecovery` | Two S3 buckets, and an IAM role and policy named `velero-<cluster>` and another pair named `sealed-secrets-backuper-<cluster>` | Yes |
 
 The stack is created once per account and reused by every cluster, so
-clusteraid never deletes it.
+clusteraid never deletes it. It lives in the region of the first cluster, and
+its IAM roles have fixed names. Keep all clusters of an account in one region,
+and use another account for another region.
 
 With the defaults you pay for three `t4g.medium` control plane nodes (EKS bills
 its control plane instead), three `c6i.xlarge` workers, the bastion host, the
@@ -128,7 +177,7 @@ It asks, in this order:
 | Access Key ID, Secret Access Key, Session Token | Only when `~/.aws` has no profile, or you picked "Enter credentials manually" |
 | Enable high availability for the control plane? | Self-managed only. Yes gives 3 control plane nodes, no gives 1 |
 | EC2 key pair name | Self-managed only. An existing key pair in the region |
-| Ubuntu 26.04 AMI IDs | Self-managed only, and only when the lookup below fails |
+| Ubuntu 26.04 AMI IDs | Self-managed only, and only when the lookup below fails. Enter the AMIs you built |
 | Enable risk exposure monitoring? Enable runtime detection (Tetragon)? | Optional security apps |
 | Git host for kubeaid-config, repository, deploy keys | See [Add the deploy keys](#add-the-deploy-keys) |
 | Looks good? | A summary of your answers |
@@ -138,10 +187,11 @@ It asks, in this order:
 Backups aren't asked about on AWS. Set them in `general.yaml`, see
 [Disaster recovery](#disaster-recovery).
 
-For a self-managed cluster, clusteraid looks up the newest Ubuntu 26.04 AMI
-in Canonical's image index, separately for the control plane and the workers,
-because each has its own CPU architecture. You're only asked for AMI IDs when
-that lookup fails.
+For a self-managed cluster, clusteraid looks up the newest plain Ubuntu 26.04
+AMIs and writes them to `general.yaml`, one for the control plane and one for
+the workers, because each has its own CPU architecture. Answer Later to the last
+question, and replace both `ami.id` values with the
+[AMIs you built](#machine-images) before you bootstrap.
 
 Some values aren't asked for and get defaults. Change them in `general.yaml`
 before you bootstrap:
@@ -153,10 +203,10 @@ before you bootstrap:
 | `cloud.aws.nodeGroups[].instanceType` | `c6i.xlarge` (x86) |
 | `cloud.aws.nodeGroups[].minSize` / `maxSize` | `3` / `6` |
 
-AMI IDs only exist in one region, and the looked-up ones are for `eu-west-1`.
-If you change the region, replace both `ami.id` values with AMIs from the new
-region, and change the region of your profile or `AWS_REGION` too. If you change an instance type to a different architecture (ARM
-`t4g`, `m7g`, ... or x86), use an AMI of that architecture.
+An AMI ID only exists in one region. If you change the region, build the AMIs
+there, and change the region of your profile or `AWS_REGION` too. If you change
+an instance type to a different architecture (ARM `t4g`, `m7g`, ... or x86), use
+an AMI of that architecture.
 
 ### Add the deploy keys
 
@@ -184,7 +234,6 @@ cloud:
   aws:
     region: eu-west-1
     sshKeyName: acme-prod
-    bastionEnabled: true
     controlPlane:
       loadBalancerScheme: internet-facing
       replicas: 3
@@ -218,7 +267,6 @@ cloud:
   aws:
     region: eu-west-1
     eks: true
-    bastionEnabled: true
     nodeGroups:
       - name: default
         labels:
@@ -233,9 +281,10 @@ cloud:
 ```
 
 With `eks: true`, validation refuses `controlPlane`, `sshKeyName`, and an
-`ami` or `sshKeyName` on a node group. EKS nodes have no SSH key; use SSM
-Session Manager to get onto one. At least one node group is required, because
-an EKS cluster has no control plane nodes to run workloads on.
+`ami` or `sshKeyName` on a node group. EKS nodes get the
+[`default` key pair](#ec2-key-pair), and SSM Session Manager works on them too.
+At least one node group is required, because an EKS cluster has no control plane
+nodes to run workloads on.
 
 ### Storage
 
@@ -352,6 +401,7 @@ cloud:
       bucketName: acme-prod-velero
     sealedSecretsBackups:
       bucketName: acme-prod-sealed-secrets
+      region: eu-west-1   # same as cloud.aws.region
 ```
 
 With it, bootstrap creates the S3 buckets and IAM roles listed above, and
@@ -372,6 +422,23 @@ disasterRecovery:
 Use the keys of an IAM user that can list, read and write that bucket and nothing
 else.
 
+To back up the data in your volumes, Velero takes EBS snapshots and needs a
+`VolumeSnapshotClass` for them. Save this in kubeaid-config as
+`k8s/<cluster>/k8s-configs/velero-snapshot-class.yaml` and merge it:
+
+```yaml
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshotClass
+metadata:
+  name: velero-snapshots
+  labels:
+    velero.io/csi-volumesnapshot-class: "true"
+driver: ebs.csi.aws.com
+deletionPolicy: Retain
+```
+
+Then sync the `k8s-configs` app in Argo CD.
+
 `clusteraid cluster recover` rebuilds a cluster from those backups, EKS clusters
 included. See [Rebuild a cluster from its backups](../operations/rebuild-a-cluster.md).
 
@@ -379,7 +446,7 @@ included. See [Rebuild a cluster from its backups](../operations/rebuild-a-clust
 
 > [!IMPORTANT]
 > Upgrading a self-managed AWS cluster needs a clusteraid release newer than
-> `v0.35.0`. Older ones stop before they change the cluster.
+> `v0.35.0`.
 
 See [Upgrade a cloud cluster](../operations/upgrade-cloud.md). `cluster
 upgrade` refuses EKS clusters: you change `global.kubernetes.version` in
