@@ -53,7 +53,7 @@ var (
 // A run that stops after commit 1 leaves recovery-plan.yaml in kubeaid-config, and the next one
 // carries on from it.
 func restoreInPlace(ctx context.Context, args RecoverClusterArgs) {
-	if !args.Yes && !stdinIsTerminal() {
+	if !stdinIsTerminal() {
 		stopWithoutReport(ctx, "There's no terminal to ask which databases to restore on. Nothing was changed. "+
 			"Run recover in a terminal.")
 		return
@@ -260,16 +260,6 @@ func unfinishedPlanIn(repo *goGit.Repository, file string, kind recoverKind) (*r
 // must stop; this run has changed nothing by then.
 func planRestoreInPlace(ctx context.Context, clusterClient client.Client, unfinished *recoveryPlan, args RecoverClusterArgs,
 ) (recoveryPlan, string) {
-	if args.Yes {
-		if unfinished == nil {
-			failure.MarkNotAFailure()
-			return recoveryPlan{}, "With --yes there's nobody to pick a database, and a restore in place leaves the ones " +
-				"that aren't picked as they are. Nothing was changed. Run recover without --yes to pick."
-		}
-		fmt.Println(ui.RenderBox("Carrying on with an unfinished restore", ui.Accent, unfinishedBoxLines(*unfinished, args.SkipPRWorkflow)...))
-		return *unfinished, ""
-	}
-
 	// The kind question has it already.
 	if args.Kind != "" {
 		fmt.Println(recoverHeading() + "\n")

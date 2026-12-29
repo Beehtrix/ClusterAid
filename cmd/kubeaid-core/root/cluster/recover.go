@@ -74,7 +74,7 @@ func init() {
 
 	RecoverCmd.PersistentFlags().
 		BoolVarP(&recoverYes, constants.FlagNameYes, "y", false,
-			"Delete what the run leaves on this machine (the k3d management cluster and the temp folder) without asking",
+			"Rebuild from the latest backups, and delete what the run leaves on this machine (the k3d management cluster and the temp folder), without asking. You still confirm the recovery by typing the cluster's name",
 		)
 
 	RecoverCmd.PersistentFlags().

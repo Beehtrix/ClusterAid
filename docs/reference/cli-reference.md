@@ -143,7 +143,7 @@ clusteraid cluster recover [flags]
 | `--kubeaid-config-url` | string |  | kubeaid-config repository to fetch general.yaml from, when this machine has none |
 | `--management-cluster-name` | string |  | Name of the local K3D management cluster. When omitted, defaults to mgmt-\<cluster-name> (from general.yaml) |
 | `--skip-pr-workflow` | bool | `false` | Skip the PR workflow and let KubeAid Bootstrap Script push changes directly to the default branch |
-| `-y`, `--yes` | bool | `false` | Delete what the run leaves on this machine (the k3d management cluster and the temp folder) without asking |
+| `-y`, `--yes` | bool | `false` | Rebuild from the latest backups, and delete what the run leaves on this machine (the k3d management cluster and the temp folder), without asking. You still confirm the recovery by typing the cluster's name |
 
 ### `clusteraid cluster status`
 

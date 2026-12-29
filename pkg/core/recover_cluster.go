@@ -44,7 +44,8 @@ type RecoverClusterArgs struct {
 
 	SkipPRWorkflow bool
 
-	// Delete what the run leaves on this machine without asking, from --yes.
+	// Restore the latest backups in a rebuild, and delete what the run leaves on this machine, without
+	// asking, from --yes. It confirms no recovery.
 	Yes bool
 }
 
@@ -260,16 +261,16 @@ func keyBackupsToRestore(ctx context.Context) (backups []kubernetes.SealedSecret
 }
 
 // planRecovery shows where everything comes back from, asks how to restore the disks and each
-// database the backups buckets hold, shows the plan and, without --yes, has the operator type the cluster's
-// name. With an unfinished rebuild's plan, it shows that one and asks nothing else. It returns a
+// database the backups buckets hold, shows the plan and has the operator type the cluster's name, with
+// --yes too. With an unfinished rebuild's plan, it shows that one and asks nothing else. It returns a
 // refusal when the run must stop; this run has changed nothing by then.
 func planRecovery(
 	ctx context.Context, args RecoverClusterArgs, keyBackups []kubernetes.SealedSecretsKeyBackup, unfinished *recoveryPlan,
 ) (recoveryPlan, recoveryScope, string) {
-	if !args.Yes && !stdinIsTerminal() {
+	if !stdinIsTerminal() {
 		failure.MarkNotAFailure()
-		return recoveryPlan{}, recoveryScope{}, "There's no terminal to confirm the recovery on, and --yes wasn't set. " +
-			"Nothing was changed. Run recover in a terminal, or with --yes to restore everything to its latest point."
+		return recoveryPlan{}, recoveryScope{}, "There's no terminal to confirm the recovery on. " +
+			"Nothing was changed. Run recover in a terminal."
 	}
 
 	var inventories []databaseInventory
@@ -349,9 +350,6 @@ func planRecovery(
 
 	fmt.Println(ui.RenderBox(title, ui.Accent,
 		scope.planLines(plan, args.SkipPRWorkflow, time.Now(), ui.BoxContentWidth())...))
-	if args.Yes {
-		return plan, scope, ""
-	}
 	err = askTypedClusterName(plan.Cluster)
 	if errors.Is(err, huh.ErrUserAborted) {
 		exitCancelledFn()
