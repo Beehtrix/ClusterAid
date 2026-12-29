@@ -1,37 +1,46 @@
-# Adding a bare-metal worker node (manually, git-only)
+# Adding a Hetzner bare-metal worker by hand
 
-> The break-glass path: grow the worker pool by editing the rendered
-> files in kubeaid-config directly, without running clusteraid. Use
-> [`add-bare-metal-worker.md`](./add-bare-metal-worker.md) (the CLI flow)
-> whenever you can — it renders every affected file for you and pulls the
-> server's public IP from the Robot API.
+This adds a worker by editing the rendered files in kubeaid-config directly,
+without running clusteraid. Use it when you can't run the CLI. Otherwise use
+[the CLI flow](add-bare-metal-worker.md), which renders every file that has to
+change and looks up the server's public IP for you.
 
-The chart renders one `HetznerBareMetalHost` + `HetznerBareMetalMachine` +
-`Machine` + `KubeadmConfig` per `bareMetalHosts[]` entry, so adding an
-entry and syncing provisions one new node. Existing machines are
-untouched.
+The chart renders one `HetznerBareMetalHost`, `HetznerBareMetalMachine`,
+`Machine` and `KubeadmConfig` for each `bareMetalHosts` entry, so adding an
+entry and syncing gives one new node. Existing machines aren't touched.
 
-## Prerequisites (Hetzner side)
+## Before you start
 
-Same as the CLI flow — see
-[`add-bare-metal-worker.md`](./add-bare-metal-worker.md#prerequisites-hetzner-side):
-server in Robot, attached to the cluster's vSwitch, a free private IP
-from the vSwitch subnet, and the disk WWNs from rescue mode
-(`lsblk -dno NAME,WWN`).
+Do the Hetzner steps from
+[the CLI flow](add-bare-metal-worker.md#before-you-start-in-hetzner): the
+server in Robot and a free private IP from the vSwitch subnet. Without the
+CLI you also do what its run does for you:
 
-You additionally need the server's **public IP** (Robot UI, or):
+1. Attach the server to the cluster's vSwitch, in Robot under
+   **Server > vSwitches**. Without that the node has no private network and no
+   InternalIP, and `kubectl logs`, `exec` and `port-forward` to its pods fail.
+2. Get the WWNs of the disks the OS goes on. Boot the server into rescue
+   mode and run:
 
-```bash
+   ```bash
+   lsblk -dno NAME,WWN
+   ```
+
+   NVMe disks show as `eui.…`, SATA and SAS disks as `0x…`. CAPH builds the
+   OS RAID on the disks you list.
+
+You also need the server's public IP, from the Robot web interface or:
+
+```sh
 curl -su "$ROBOT_USER:$ROBOT_PASSWORD" \
   https://robot-ws.your-server.de/server/<server-id> | jq -r .server.server_ip
 ```
 
 ## Steps
 
-All edits happen in your kubeaid-config clone, under
-`<customer>/k8s/<cluster>/argocd-apps/`.
+Edit your kubeaid-config clone, under `k8s/<cluster>/argocd-apps/`.
 
-1. **`values-capi-cluster.yaml`** — add the host to the node-group:
+1. In `values-capi-cluster.yaml`, add the host to its node group:
 
    ```yaml
    hetzner:
@@ -47,63 +56,55 @@ All edits happen in your kubeaid-config clone, under
                  - "eui.002538b341beb77c"
    ```
 
-2. **`values-kubelet-csr-approver.yaml`** — append the new server's
-   public `/32` to `providerIpPrefixes` (comma-separated):
+2. In `values-kubelet-csr-approver.yaml`, add the new server's public IP as a
+   `/32` to `providerIpPrefixes`:
 
    ```yaml
    kubelet-csr-approver:
      providerIpPrefixes: "10.0.1.0/24,198.51.100.10/32,198.51.100.11/32,<new-public-ip>/32"
    ```
 
-   Keep it single-line and comma-separated with **no whitespace** — the
-   approver splits on `,` and feeds each entry to `netip.ParsePrefix`
-   without trimming; a stray space crashes the controller on startup.
+   Keep it on one line, separated by commas with no spaces. The approver
+   splits on `,` and parses each entry without trimming, so a space crashes it
+   on startup.
 
-   This is the step the CLI automates and the one most easily missed:
-   the kubelet's serving certificate carries both the vSwitch IP and the
-   public IP as SANs, and the approver denies any CSR whose SANs aren't
-   covered. A denied CSR doesn't block the node from joining — it
-   surfaces later as `Unauthorized` on logs / exec / port-forward
-   against pods on that node.
+   This step is the easiest to miss. The kubelet's serving certificate has
+   both the vSwitch IP and the public IP in its SANs, and the approver denies
+   a request with a SAN outside the list. The node still joins, but
+   `kubectl logs`, `exec` and `port-forward` to its pods fail with
+   `Unauthorized`.
 
-3. **Mirror the host into `general.yaml`** (the clusteraid cluster
-   config) even though nothing reads it right now.
+3. Add the same host, with its `serverID` and `privateIP`, to the cluster's
+   `general.yaml`, in the same change.
 
-   **This is not optional.** The rendered files are derived state: the
-   next `clusteraid cluster bootstrap` / upgrade re-renders them from
-   `general.yaml` and pushes the result. If the host only exists in git,
-   that re-render removes it — ArgoCD then deletes the node's `Machine`
-   and CAPH **deprovisions the live worker**.
+   The files in kubeaid-config are rendered from `general.yaml`. The next
+   `clusteraid cluster bootstrap` renders them again and pushes the result.
+   If the host is only in Git, that run removes it, Argo CD deletes the
+   node's `Machine`, and CAPH deprovisions the running worker.
 
 4. Commit and push.
 
-5. Sync the two ArgoCD apps, **approver first** so the allow-list is
-   live before the new kubelet submits its first CSR:
+5. Sync the two Argo CD apps, the approver first, so the new kubelet's first
+   certificate request is already allowed:
 
-   ```bash
+   ```sh
    argocd app sync kubelet-csr-approver
    argocd app sync capi-cluster
    ```
 
-   (Or sync them from the UI / k9s in the same order.)
+   Syncing them from the Argo CD UI or k9s in the same order works too.
 
-6. CAPH provisions the node: rescue boot → install-image → cloud-init →
-   `kubeadm join`. Watch:
+6. CAPH provisions the node: rescue boot, install image, cloud-init,
+   `kubeadm join`. Watch it:
 
-   ```bash
+   ```sh
    kubectl get hetznerbaremetalhosts -A
    kubectl get machines -A
    ```
 
-## Verify
+## Check the node
 
-Identical to the CLI flow — see
-[`add-bare-metal-worker.md`](./add-bare-metal-worker.md#verify):
-node Ready with InternalIP, CSR approved, pod `/etc/resolv.conf` pointing
-at `10.96.0.10`, and `kubectl logs` working against a pod on the node.
-
-## Caveat
-
-Until the host is in `general.yaml`, every clusteraid re-render is a
-loaded gun pointed at this node (step 3). Do the mirror edit in the same
-change, not "later".
+Same as [the CLI flow](add-bare-metal-worker.md#check-the-node): the node is
+Ready with the vSwitch IP as its InternalIP, its certificate request is
+approved, a pod on it has `nameserver 10.96.0.10` in `/etc/resolv.conf`, and
+`kubectl logs` works for a pod on it.

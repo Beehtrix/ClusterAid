@@ -1,42 +1,31 @@
-# Adding a bare-metal worker node (via clusteraid)
+# Adding a Hetzner bare-metal worker with clusteraid
 
-> The recommended way to grow a Hetzner bare-metal cluster's worker pool.
-> For the emergency / no-CLI path, see
-> [`add-bare-metal-worker-manual.md`](./add-bare-metal-worker-manual.md).
-> Background on how a node gets provisioned end-to-end:
-> [`bare-metal-provisioning.md`](../architecture/bare-metal-provisioning.md).
+This is the usual way to add a worker to a Hetzner bare-metal cluster. To do
+it by editing kubeaid-config without the CLI, see
+[Adding a worker by hand](add-bare-metal-worker-manual.md). For how a node is
+provisioned from start to finish, see
+[Bare metal provisioning](../architecture/bare-metal-provisioning.md).
 
-Adding a worker is purely additive: the chart renders one
-`HetznerBareMetalHost` + `HetznerBareMetalMachine` + `Machine` +
-`KubeadmConfig` per `bareMetalHosts[]` entry, so a new entry provisions one
-new node. Existing machines are untouched — no control-plane roll, no
-worker restarts.
+Adding a worker changes nothing else. The chart renders one
+`HetznerBareMetalHost`, `HetznerBareMetalMachine`, `Machine` and
+`KubeadmConfig` for each `bareMetalHosts` entry, so a new entry gives one new
+node. Existing machines aren't touched: no control plane roll, no worker
+restarts.
 
-## Prerequisites (Hetzner side)
+## Before you start, in Hetzner
 
-These live outside the cluster config and must be done first:
+1. The server exists in your Hetzner Robot account. Note its numeric server
+   ID.
+2. You have a free private IP from the vSwitch subnet
+   (`cloud.hetzner.bareMetal.vSwitch.subnetCIDRBlock`) that no other host
+   uses.
 
-1. **Server exists in Hetzner Robot** — ordered, installed with rescue
-   access, visible in your Robot account (note its numeric server ID).
-2. **Attached to the cluster's vSwitch** — Robot UI → vSwitch → add the
-   server. Without vSwitch membership the node gets no private path, no
-   InternalIP, and apiserver→kubelet streaming (logs / exec /
-   port-forward) breaks.
-3. **A free private IP** from the vSwitch subnet
-   (`cloud.hetzner.bareMetal.vSwitch.subnetCIDRBlock`) — must not collide
-   with any existing host.
-4. **The disk WWNs** — boot the server into rescue mode and run:
-
-   ```bash
-   lsblk -dno NAME,WWN
-   ```
-
-   NVMe disks show as `eui.…`, SATA/SAS as `0x…`. The storage planner
-   uses these to build the vg0 / ZFS layout.
+You don't attach the server to the vSwitch or collect its disk WWNs yourself:
+the bootstrap run below does both.
 
 ## Steps
 
-1. Add the host to the node-group in your cluster's `general.yaml`:
+1. Add the host to its node group in the cluster's `general.yaml`:
 
    ```yaml
    cloud:
@@ -51,50 +40,57 @@ These live outside the cluster config and must be done first:
              bareMetalHosts:
                - serverID: "1414813"        # existing
                  privateIP: 10.0.1.4
-                 wwns:
-                   - "0x5000cca25ede270a"
-                   - "0x5000cca25eccbe9f"
                - serverID: "1500000"        # the new server
                  privateIP: 10.0.1.6
-                 wwns:
-                   - "eui.002538b121b71e1e"
-                   - "eui.002538b341beb77c"
    ```
 
-   `general.yaml` is the source of truth — every rendered file in
-   kubeaid-config derives from it.
+   Every file clusteraid writes to kubeaid-config is rendered from
+   `general.yaml`, so the host goes here first.
 
-2. Re-run the same bootstrap command you provisioned the cluster with:
+2. Run the bootstrap command you created the cluster with again:
 
-   ```bash
-   clusteraid cluster bootstrap ...
+   ```sh
+   clusteraid cluster bootstrap
    ```
 
-   The run is idempotent. For an existing cluster it re-renders the
-   kubeaid-config files, commits + pushes them, and syncs the ArgoCD
-   apps. Two rendered files change for a new worker:
+   Before it touches the cluster, it boots each server that doesn't answer
+   SSH into the Hetzner rescue system (a hardware reset, usually only the new
+   server), scans the disks of every server, and shows you the storage layout
+   to approve. Every host in a node group must put its ZFS pool on the same
+   disk types (NVMe, SSD or HDD), so give the new server disks like the
+   others in its group. It then attaches the new server to the vSwitch.
 
-   - `argocd-apps/values-capi-cluster.yaml` — the new
-     `bareMetalHosts[]` entry (per-host CAPI resources).
-   - `argocd-apps/values-kubelet-csr-approver.yaml` — the approver's
-     `providerIpPrefixes` gains the new server's public `/32`.
-     clusteraid queries the Robot API for every host's public IP at
-     render time; this is why the CLI flow is preferred over hand-editing
-     — miss this file and the new kubelet's serving-certificate CSR is
-     denied, which surfaces as `Unauthorized` on logs / exec /
-     port-forward against pods on that node.
+   > [!IMPORTANT]
+   > If the cluster is locked down, the API server only answers its own nodes,
+   > so connect through NetBird or an SSH tunnel first. The run also renders the
+   > host firewall policy as off again and offers the lockdown again at the end:
+   > accept it, and merge its pull request.
 
-3. CAPH takes over: rescue boot → install-image → cloud-init → `kubeadm
-   join`. Watch it converge:
+   After that it renders the kubeaid-config files again, pushes the changes
+   through a pull request as on the first run, and syncs the Argo CD apps.
+   Two files change for a new worker:
 
-   ```bash
+   - `argocd-apps/values-capi-cluster.yaml` gets the new `bareMetalHosts`
+     entry, with the WWNs of the OS disks clusteraid picked.
+   - `argocd-apps/values-kubelet-csr-approver.yaml` gets the new server's
+     public IP as a `/32` in `providerIpPrefixes`. clusteraid looks up each
+     host's public IP in the Robot API. Without this entry the approver denies
+     the new kubelet's serving certificate request, and `kubectl logs`,
+     `exec` and `port-forward` to pods on the node fail with `Unauthorized`.
+     That's the main reason to use the CLI rather than edit the files by
+     hand.
+
+3. CAPH takes over: rescue boot, install image, cloud-init, `kubeadm join`.
+   Watch it:
+
+   ```sh
    kubectl get hetznerbaremetalhosts -A    # new host: provisioning → provisioned
    kubectl get machines -A                 # new Machine: Provisioning → Running
    ```
 
-## Verify
+## Check the node
 
-```bash
+```sh
 # Node joined, Ready, and has the vSwitch IP as InternalIP:
 kubectl get nodes -o wide
 
@@ -110,3 +106,9 @@ kubectl run dnstest --rm -it --restart=Never \
 # The streaming path works (exercises the serving cert):
 kubectl logs -n kube-system --tail=1 <any-pod-on-the-new-node>
 ```
+
+If the node joined but `kubectl logs` fails with `Unauthorized`, look at
+`kubectl get csr`. A `Denied` request from the new node means the server's
+public IP isn't in `providerIpPrefixes` in
+`argocd-apps/values-kubelet-csr-approver.yaml`, or that change isn't synced
+yet.

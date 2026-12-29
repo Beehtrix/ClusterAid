@@ -5,6 +5,8 @@ twice in the cluster's life:
 
 - `clusteraid cluster bootstrap` moves them from the k3d management cluster
   into the main cluster (the pivot), so that the main cluster manages itself.
+  `clusteraid cluster recover` rebuilds the cluster through the same
+  bootstrap, so it pivots the same way.
 - `clusteraid cluster delete main` moves them back into k3d, whose Cluster API
   then deletes the main cluster.
 
@@ -90,7 +92,7 @@ kubectl --kubeconfig kubeconfigs/main.yaml -n capi-cluster \
 List the objects of the kinds clusterctl moves on each side, and compare the
 lists:
 
-```bash
+```sh
 capi_kinds() {
   kubectl --kubeconfig "$1" get crd -l clusterctl.cluster.x-k8s.io \
     -o jsonpath='{range .items[?(@.spec.scope=="Namespaced")]}{.metadata.name}{"\n"}{end}' |
@@ -116,12 +118,13 @@ it had deleted everything that does: the side with the Cluster has every
 object. The side without it may still hold a few objects that don't belong to
 the Cluster; the report counts them.
 
-- **k3d has the Cluster:** fix what made the move fail, unpause the Cluster in
+- If k3d has the Cluster, fix what made the move fail, unpause the Cluster in
   k3d, then run the `clusteraid` command again. What the main cluster still
   holds is overwritten by the next pivot, or deleted with the main cluster.
-- **The main cluster has the Cluster:** if k3d still holds objects,
-  [remove them](#remove-what-k3d-still-holds). Then unpause the Cluster in the
-  main cluster, and run the `clusteraid` command again.
+- If the main cluster has the Cluster, first
+  [remove what k3d still holds](#remove-what-k3d-still-holds), if anything.
+  Then unpause the Cluster in the main cluster, and run the `clusteraid`
+  command again.
 
 The report prints the exact `kubectl` command to unpause.
 
@@ -132,12 +135,12 @@ them from the source, so either side may be missing objects. Don't unpause
 either side until you know which one has every object. The clusterctl error
 and the log say which step failed:
 
-- **Creating:** the error starts with `error creating`, `error updating` or
+- Creating: the error starts with `error creating`, `error updating` or
   `error reading resource for`, or the log's last step is "Creating objects in
   the target cluster". Nothing was deleted from the source yet, so the source
   has every object. Fix the cause, unpause the Cluster in the source, then run
   the command again: the move overwrites the copies in the target.
-- **Deleting:** the error starts with `error deleting`,
+- Deleting: the error starts with `error deleting`,
   `error removing finalizers` or `error adding delete-for-move annotation`, or
   the log's last step is "Deleting objects from the source cluster". The
   target has every object.
@@ -164,7 +167,7 @@ Then remove k3d's objects the way clusterctl does: pause them, mark them as
 moved, delete them, and remove their finalizers, so that k3d's providers leave
 the infrastructure alone.
 
-```bash
+```sh
 k3d=kubeconfigs/management/host.yaml
 kinds=$(capi_kinds "$k3d")
 kubectl --kubeconfig "$k3d" -n capi-cluster annotate "$kinds" --all --overwrite \
@@ -199,9 +202,9 @@ one that has every object, as in
 While a cluster that may hold the Cluster doesn't answer, `clusteraid` can't
 tell where the Cluster is.
 
-- **The main cluster:** if it should be running, make it reachable: connect
+- The main cluster: if it should be running, make it reachable: connect
   to the VPN, or check its kubeconfig.
-- **k3d:** if it's only stopped, start Docker, then k3d's containers. k3d is
+- k3d: if it's only stopped, start Docker, then k3d's containers. k3d is
   called `mgmt-<cluster>`, unless you passed `--management-cluster-name`:
 
   ```sh
