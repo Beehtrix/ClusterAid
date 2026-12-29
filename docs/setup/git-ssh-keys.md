@@ -13,26 +13,33 @@ whatever your account lets it.
 
 ## On GitHub
 
-`config generate` asks for the Git host. Pick **GitHub**, for an existing
+`config generate` asks for the Git host. Pick "GitHub", for an existing
 repository or a new one. It shows a short code: enter it at
 `github.com/login/device` on any machine. On a desktop it opens that page for
-you. clusteraid keeps the login only while it runs: say yes to **Bootstrap
-the cluster now?** at the end to reuse it, or bootstrap later and log in again.
+you. clusteraid keeps the login only while it runs: say yes to "Bootstrap
+the cluster now?" at the end to reuse it, or bootstrap later and log in again.
 
-Then pick the repository from the list. `/` filters it, and with many
-repositories, **Search all N repos…** finds one by part of its name. **Create a new private
-repo…** opens GitHub's new repository page with the name filled in, and **A
-repo that's not listed…** opens the clusteraid app's install page, where you
-give the app the repository. Either way, clusteraid goes on by itself once
-the app can see it.
+Then pick the repository from the list. `/` filters it. The other options are:
+
+| Option | What it does |
+|---|---|
+| Search all N repos… | Finds a repository by part of its name. Shown when you have more than 10 |
+| Create a new private repo… | Opens GitHub's new repository page with the name filled in |
+| A repo that's not listed… ("A repo I already have…" when the list is empty) | Opens the clusteraid app's install page, where you give the app the repository |
+
+After the last two, clusteraid goes on by itself once the app can see the
+repository.
 
 For the keys:
 
 | Choice | Argo CD key | Push key |
 |---|---|---|
 | Create new keys and add them for me | New `~/.ssh/kubeaid-<cluster>-argocd` | New `~/.ssh/kubeaid-<cluster>-push` |
-| Push with my SSH agent (YubiKey) | New key file | Your agent's key. One already on your GitHub account is used as it is |
+| Push with my SSH agent (YubiKey), and add the rest for me | New key file | Your agent's key. One that can push already is used as it is |
 | Choose the key files myself | You pick | You pick |
+
+A cluster name that starts with `kubeaid-` doesn't get the prefix twice: for
+`kubeaid-demo` the keys are `kubeaid-demo-argocd` and `kubeaid-demo-push`.
 
 After you confirm the review, clusteraid adds the keys to the repository:
 Argo CD's read-only, the push key with write access. A key that's there
@@ -41,8 +48,9 @@ GitHub refuses one, clusteraid says why and lists that key to add by hand, as
 below. Bootstrap then opens and merges its own pull request. See
 [GitHub App login](../architecture/github-app-login.md).
 
-Adding deploy keys needs admin access to the repository. In an organization,
-an owner may have to approve the clusteraid app first.
+Adding deploy keys needs admin access to the repository. Without it,
+`config generate` warns and lists the keys at the end, for an admin to add. In
+an organization, an owner may have to approve the clusteraid app first.
 
 ## On GitLab, Gitea or another server
 
@@ -52,9 +60,10 @@ There, the deploy key page is a 404 until the repository exists, so
 `config generate` also prints a link to GitHub's new repository page with the
 owner and name filled in.
 
-`config generate` writes `disableGitHubApp: true` under `git:` in
-`general.yaml`, so bootstrap doesn't log in to GitHub either: you add the keys
-and merge its pull requests yourself.
+You add the keys and merge bootstrap's pull requests yourself. When you pick
+"GitLab, Gitea or another server", `config generate` writes
+`disableGitHubApp: true` under `git:` in `general.yaml`, so bootstrap doesn't
+log in to GitHub either.
 
 `config generate` asks for the repository's SSH URL, like
 `git@gitlab.example.com:you/kubeaid-config.git`. For a GitHub repository you
@@ -62,7 +71,14 @@ can paste its address from the browser instead, and clusteraid writes the SSH
 URL. Other servers need the SSH URL, because their SSH port can differ from
 the web one.
 
-Then it asks about each key. Pick **Create a new key** for both. It writes:
+clusteraid knows the SSH host keys of github.com, gitlab.com, bitbucket.org
+and Azure DevOps. For any other server, `config generate` connects to it, reads
+its host key and saves it under `git.knownHosts` in `general.yaml`. Compare it
+with the one your server's admin publishes. If the server can't be reached,
+`config generate` warns, and you add the line yourself from
+`ssh-keyscan <host>` (`ssh-keyscan -p <port> <host>` for another port).
+
+Then it asks about each key. Pick "Create a new key" for both. It writes:
 
 - `~/.ssh/kubeaid-<cluster>-argocd`, the Argo CD deploy key
 - `~/.ssh/kubeaid-<cluster>-push`, the push key
@@ -71,8 +87,8 @@ and a `.pub` file next to each. It doesn't write over a file that already
 exists: when an earlier run left a key at that path, the new key goes to
 `kubeaid-<cluster>-argocd-2`, and that is its title on the repository too, so
 you can tell the keys of different runs apart. The question still recommends a
-new key, and offers the earlier one second as **Use the key from an earlier
-run**. Pick that only when the key is on this repository already, for example
+new key, and offers the earlier one second as "Use the key from an earlier
+run". Pick that only when the key is on this repository already, for example
 when you run `config generate` again for the same cluster. An earlier run's
 key may still be in an old cluster, which could then read your new
 repository.
@@ -92,9 +108,9 @@ push key needs write access, the Argo CD key must not have it.
 
 | Host | Where | Write access setting |
 |---|---|---|
-| GitHub | Repository → **Settings** → **Deploy keys** → **Add deploy key** | **Allow write access** |
-| GitLab | Project → **Settings** → **Repository** → **Deploy keys** | **Grant write permissions to this key** |
-| Gitea | Repository → **Settings** → **Deploy Keys** → **Add Deploy Key** | **Enable Write Access** |
+| GitHub | In the repository, **Settings > Deploy keys > Add deploy key** | **Allow write access** |
+| GitLab | In the project, **Settings > Repository > Deploy keys** | **Grant write permissions to this key** |
+| Gitea | In the repository, **Settings > Deploy Keys > Add Deploy Key** | **Enable Write Access** |
 
 GitHub accepts a key as a deploy key on one repository only, and you can't
 change the access of a key you already added: delete it and add it again.
@@ -106,24 +122,24 @@ resources. `clusteraid config check` runs the same checks on their own, and
 lists every result instead of stopping at the first. If a check fails,
 bootstrap stops and says why: the key isn't on the repository, the URL is
 wrong, the host key isn't in `git.knownHosts`, or the Git server can't be
-reached.
+reached. On GitHub, unless `git.disableGitHubApp` is set, bootstrap first
+adds a key file the repository refuses, through the clusteraid app, and
+checks again.
 
-| Message | What to do |
-|---|---|
-| `ArgoCD's deploy key can't read <repo>` | The Argo CD key isn't on the repository. Add it, with write access off |
-| `clusteraid can't push to <repo> with <key>` | The push key isn't on the repository, or has write access off. Add it with write access on |
-| `clusteraid can't push to <repo> with your SSH agent's keys` | The first agent key the server knows can't push to the repository. Check with `ssh -T git@github.com`, or switch to a push key as shown below |
+[Troubleshooting](troubleshooting.md#deploy-keys) lists each message and its
+fix.
 
-If the Argo CD key can push, bootstrap warns and goes on. Turn its write
+If the Argo CD key can push, bootstrap makes it read-only on GitHub. Elsewhere,
+or when it's also the push key, bootstrap warns and goes on: turn its write
 access off. A [recovery drill](../operations/recovery-drill.md) refuses to start
-until you do.
+while that key can push.
 
 The push check asks the server for push access without pushing. Branch
 protection or a pre-receive hook can still refuse the real push later.
 
 ## Keys you already have
 
-Pick **Use a key file I already have** to give your own key file. It must have
+Pick "Use a key file I already have" to give your own key file. It must have
 no passphrase, because no one is there to type it, and be in OpenSSH format,
 which `ssh-keygen` writes by default. `config generate` refuses other keys and
 says why. Convert an older PEM key (`BEGIN RSA PRIVATE KEY`) with
@@ -157,26 +173,29 @@ cluster:
 
 ## Pushing with your SSH agent or a YubiKey
 
-When an SSH agent with a key is running, the push key question also offers
-**Use my SSH agent**. clusteraid then pushes with a key the agent holds,
-writes `git.useSSHAgent: true`, and creates no push key file. Argo CD can't
-use the agent, so it still needs its own key.
+When an SSH agent with a key is running, `config generate` offers to push with
+it: "Push with my SSH agent (YubiKey), and add the rest for me" on GitHub,
+"Use my SSH agent" elsewhere. clusteraid then writes `git.useSSHAgent: true`
+and creates no push key file. Argo CD can't use the agent, so it still needs
+its own key.
 
-At the end, `config generate` prints the agent's key (from `ssh-add -L`) as
-the push key, with write access on. Paste it on the repository's deploy key
-page. Bootstrap doesn't add it, even on GitHub.
+On GitHub, `config generate` looks for a key in the agent that can push to the
+repository already. If there's none, it adds one as a deploy key with write
+access, and asks which when the agent holds several. Bootstrap itself never
+adds an agent key.
 
-If the agent holds more than one key, it prints them all: add only the one you
-push with. clusteraid offers the Git server every key in the agent, and the
-server takes the first one it knows, even one that can't push to this
-repository. Bootstrap's push check then stops before it creates anything. Use
-a push key file instead, or remove the other keys from the agent with
-`ssh-add -d`.
+Elsewhere, `config generate` prints the agent's keys (from `ssh-add -L`) at
+the end, with write access on. Add only the one you push with:
 
 - If the key is already on your Git account, skip it. It can push to the
   repository already, and GitHub won't take the same key twice.
 - If it isn't, add it as a deploy key with write access on. It then works on
   this repository only.
+
+clusteraid offers the Git server every key in the agent, and the server takes
+the first one it knows, even one that can't push to this repository.
+Bootstrap's push check then stops before it creates anything. Use a push key
+file instead, or remove the other keys from the agent with `ssh-add -d`.
 
 Check the agent can reach your Git host:
 
@@ -204,3 +223,14 @@ A `general.yaml` from an older clusteraid may push with the agent too. To
 switch it to a push key, make one with the `ssh-keygen` command above, add it
 with write access on, and set `git.useSSHAgent: false` and
 `git.privateKeyFilePath` to its path.
+
+## Who the commits are from
+
+clusteraid commits to `kubeaid-config` as you, with the `user.name` and
+`user.email` of your global Git config, and adds `Co-Authored-By: Obmondo`.
+Without them the author is Obmondo.
+
+It signs the commits only when your global Git config has `commit.gpgsign=true`
+and a GPG `user.signingkey`, and a smartcard such as a YubiKey is plugged in.
+SSH signatures aren't supported. When `commit.gpgsign` is on and a commit still
+goes out unsigned, the log says why.
