@@ -534,6 +534,36 @@ func TestGenerateK3DClusterConfigFileKubeAPI(t *testing.T) {
 	}
 }
 
+func TestGenerateK3DClusterConfigFileAzureWorkloadIdentity(t *testing.T) {
+	// Mutates globals — sequential only.
+	origProvider := globals.CloudProviderName
+	origConfig := *config.ParsedGeneralConfig
+	t.Cleanup(func() {
+		globals.CloudProviderName = origProvider
+		*config.ParsedGeneralConfig = origConfig
+	})
+
+	globals.CloudProviderName = constants.CloudProviderAzure
+	config.ParsedGeneralConfig.Cloud.Azure = &config.AzureConfig{
+		StorageAccount: "clusteraidoidc",
+		WorkloadIdentity: &config.WorkloadIdentity{OpenIDProviderSSHKeyPair: config.OpenIDProviderSSHKeyPairConfig{
+			SSHKeyPairConfig:  config.SSHKeyPairConfig{PrivateKeyFilePath: "/keys/oidc.key"},
+			PublicKeyFilePath: "/keys/oidc.pub",
+		}},
+	}
+
+	configPath := filepath.Join(t.TempDir(), "k3d.config.yaml")
+	require.NoError(t, generateK3DClusterConfigFile(context.Background(), "test", configPath, "v1.36.6-k3s1"))
+
+	contents, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	var k3dConfig k3dConfigTypes.SimpleConfig
+	require.NoError(t, yaml.Unmarshal(contents, &k3dConfig))
+
+	assert.Contains(t, string(contents), "/keys/oidc.pub:/etc/kubernetes/pki/sa.pub")
+	assert.Contains(t, string(contents), "/keys/oidc.key:/etc/kubernetes/pki/sa.key")
+}
+
 func TestGetK3sImage(t *testing.T) {
 	// Mutates globals and builtInK3sImagesFn, so it runs sequentially.
 	notRead := errors.New("must not be read")
