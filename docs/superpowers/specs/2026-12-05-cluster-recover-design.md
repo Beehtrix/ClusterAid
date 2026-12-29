@@ -179,7 +179,23 @@ Then, without a `secrets.yaml`:
  ┃   Stop                     nothing was changed
 ```
 
-A cluster without `cloud.disasterRecovery` stops before the CLI asks for anything, because the whole cluster can't be rebuilt. If the kind isn't chosen yet, the CLI only warns: the control plane and apps' databases have backup settings of their own (2026-12-29).
+A fetched `general.yaml` can name key files that exist only on the computer that bootstrapped the cluster. Before it reads any, the CLI asks for each one that isn't here, once per file, and saves the answers in `general.yaml` (in a git checkout they hold for this run only). Without a terminal, or with `--yes`, it lists them all and stops (2026-12-29):
+
+```text
+ ┃ The key for git and the servers isn't on this machine.
+ ┃ general.yaml has it at /home/colleague/.ssh/operator
+ ┃ > Use my YubiKey or SSH agent
+ ┃   Read it from another file
+ ┃   Stop                         nothing was changed
+
+ ┃ Argo CD's key for kubeaid-config isn't on this machine.
+ ┃ general.yaml has it at /home/colleague/.ssh/argocd
+ ┃ > Read it from another file
+ ┃   Make a new one               you add it to the repository, read-only
+ ┃   Stop                         nothing was changed
+```
+
+Even before that, a cluster without `cloud.disasterRecovery` stops, because the whole cluster can't be rebuilt. If the kind isn't chosen yet, the CLI only warns: the control plane and apps' databases have backup settings of their own (2026-12-29).
 
 Last, the CLI checks `forkURLs.kubeaid.version` in `general.yaml`. ClusterAid no longer writes Velero's plugin images: KubeAid's velero chart loads them, but only from the release that added this. A cluster still on an older KubeAid release would get Velero with no plugin, and the restore couldn't read any backup. So the CLI stops before changing anything and names the release to move to. That move is a normal reviewed PR, best made long before a disaster.
 

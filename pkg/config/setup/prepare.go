@@ -49,6 +49,9 @@ func prepare(ctx context.Context, recovery *Recovery) error {
 		if err := recovery.checkBeforeAsking(); err != nil {
 			return err
 		}
+		if err := recovery.findMissingFiles(ctx); err != nil {
+			return err
+		}
 	}
 	parser.HydrateGeneralConfig(ctx)
 
