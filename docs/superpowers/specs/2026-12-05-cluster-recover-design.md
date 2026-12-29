@@ -350,7 +350,7 @@ How the disks come back (2026-12-27):
 
 - Anything that deletes data (restore in place, control plane lost) makes the operator type the cluster name instead of picking Yes or No.
 - On a rerun, the CLI finds `recovery-plan.yaml`, shows this box and asks only "Use this plan?".
-- `--yes` skips that question too, for CI.
+- `--yes` never confirms a recovery: the operator still types the cluster's name, and without a terminal the run stops.
 - The plan file names exact backups and UTC times, never "newest", so a rerun restores what the pull request showed. "Point in time, latest" is the one exception: it means all the WAL there is.
 
 ### 6b. The old cluster is off (disaster recovery)
@@ -541,7 +541,7 @@ Then the CLI lists what the run left on this machine and asks before deleting it
 
 - It asks at the end of every run, also when the run stops early or fails, because the k3d cluster holds the production keys from step 3 of section 8 on. Ctrl+C at a later question still reaches it.
 - A stopped run that will be rerun needs the k3d cluster only until the pivot; after it, the rerun doesn't use it.
-- `--yes` deletes without asking, for CI. Keep prints the commands that delete them.
+- `--yes` deletes without asking. Keep prints the commands that delete them.
 - A drill's cleanup asks the same question, and deletes its throwaway branch too.
 
 ### What changes per kind
