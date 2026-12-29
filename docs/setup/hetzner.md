@@ -41,8 +41,13 @@ You need these for every mode:
 - An SSH key pair for the servers. clusteraid registers the public key in
   HCloud and in Robot under the name in `sshKeyPair.name`, unless the same key
   is already there under any name. A different key under that name stops
-  bootstrap. If an SSH agent is running (a YubiKey, or a key added
-  with `ssh-add`), `config generate` uses the agent instead of a key file.
+  bootstrap.
+  - `hcloud`: a key file, or a key in an SSH agent (a YubiKey, or a key added
+    with `ssh-add`).
+  - `bare-metal` and `hybrid`: a key file. Cluster API logs in to the dedicated
+    servers with it.
+
+  A key file must be in OpenSSH format and have no passphrase.
 - Your own `kubeaid-config` Git repository and two SSH keys for it: a read-only
   deploy key for Argo CD and a key that can push. See
   [Git and SSH keys](git-ssh-keys.md).
@@ -53,6 +58,8 @@ For `bare-metal` and `hybrid` you also need:
   in Robot under **Settings > Web service and app settings**.
 - The dedicated servers, already ordered and in the `ready` state in Robot.
   `config generate` warns about a server that's cancelled or in another state.
+- Servers that boot in UEFI mode. Hetzner's newer models do by default. On an
+  older one, start the rescue system and check that `/sys/firmware/efi` exists.
 - At least two disks in every server. By default the OS takes 80 GB on two of
   them and a ZFS pool 220 GB on two, often the same two. See
   [how disks are allocated](../architecture/bare-metal-provisioning.md#how-disks-are-allocated).
@@ -80,7 +87,7 @@ API, the cloud controller and the CSI driver create the rest.
 | HCloud SSH key | `hcloud`, `hybrid` | clusteraid | Name from `sshKeyPair.name` |
 | NAT gateway server `<cluster>-nat-gateway` | `hcloud`, `hybrid` | clusteraid | `cpx22` by default (`hcloud.natGatewayServerType`). Still created, though nodes now go out through their own public IPv4. Not created for a single-node cluster |
 | Control plane load balancer | `hcloud`, `hybrid` | clusteraid for VPN clusters and clusters with `hcloudVPNCluster` set, Cluster API otherwise | Not created for a single-node cluster |
-| Control plane and worker servers | `hcloud`, `hybrid` | Cluster API | Prompt defaults: `cax21` control plane, `cpx31` workers (3 to 6), which you have to [change](#change-the-worker-machine-type) |
+| Control plane and worker servers | `hcloud`, `hybrid` | Cluster API | Prompt defaults: `cax21` control plane, 3 to 6 workers of [a type you choose](#change-the-worker-machine-type) |
 | Volumes for PersistentVolumeClaims | `hcloud`, `hybrid` | HCloud CSI driver | Only what your workloads ask for |
 | Robot SSH key | `bare-metal`, `hybrid` | clusteraid | |
 | vSwitch | `bare-metal`, `hybrid` | clusteraid | Reused if one with the same name and VLAN ID exists. In `hybrid` it's connected to the HCloud network |
@@ -98,6 +105,13 @@ IP it creates with `caph-cluster-<cluster>=owned`, so you can find them in the c
 clusteraid config generate
 ```
 
+For `bare-metal` and `hybrid`, turn the SSH agent off for this command, so it
+asks for the key file:
+
+```sh
+SSH_AUTH_SOCK= clusteraid config generate
+```
+
 It asks for the cluster name first. Then pick `hetzner` as the cloud provider.
 On Hetzner the same step also asks "What are you setting up?": a workload cluster
 or a new VPN cluster. VPN clusters are only supported on Hetzner. The Kubernetes
@@ -108,26 +122,26 @@ NetBird mesh; say no unless you run a VPN cluster. The Hetzner step then asks:
 |---|---|
 | Mode | `hcloud`, `bare-metal` or `hybrid`, as in the table at the top |
 | Cloud API token | The HCloud token from [Before you start](#before-you-start). Asked in every mode |
-| SSH private key file path | The key for the servers. Skipped when an SSH agent is running |
+| SSH private key file path | The key for the servers. Not asked when it uses your SSH agent |
 | Enable high availability for the control plane? | Yes gives 3 control plane servers, no gives 1 |
 | Robot username and password | The web service user. `bare-metal` and `hybrid` only. The password is checked against Robot straight away |
 
 In `hcloud` mode the rest is filled with defaults: zone `eu-central`, region
-`hel1`, control plane type `cax21`, and one worker group named `default` with
-`cpx31` servers, 3 to 6 of them. Change them in `general.yaml` afterwards if
-you want something else. clusteraid creates the HCloud network in the
-`eu-central` zone whatever `zone` says, so stay in `fsn1`, `nbg1` or `hel1`.
+`hel1`, control plane type `cax21`, and one worker group named `default` with 3
+to 6 servers. You can change them in `general.yaml` afterwards. The region must
+be in the `eu-central` network zone: `fsn1`, `nbg1` or `hel1`.
 
 ### Change the worker machine type
 
-> [!IMPORTANT]
-> Hetzner stopped selling `cpx31` in its European locations on 1 January 2026
-> ([Hetzner's changelog](https://docs.hetzner.cloud/changelog)), but
-> `config generate` still writes it for the workers. Choose "Later" when it asks
-> to bootstrap, and set `nodeGroups.hcloud[].machineType` in `general.yaml` to
-> a type you can order, such as `cpx32`. `hcloud server-type list` shows them.
-> Otherwise `config check` and bootstrap stop with
-> `machine type "cpx31" not found`.
+Hetzner sells different server types in different locations, so pick the worker
+type yourself:
+
+1. Choose "Later" when `config generate` asks to bootstrap.
+2. Run `hcloud server-type list` with
+   [Hetzner's CLI](https://github.com/hetznercloud/cli). It shows each type and
+   the locations that sell it.
+3. Set `nodeGroups.hcloud[].machineType` in `general.yaml` to a type sold in
+   your region, such as `cpx32` in `hel1`.
 
 ### Bare-metal and hybrid questions
 
@@ -144,8 +158,8 @@ In `bare-metal` and `hybrid` mode, more questions follow:
    the next free address in the vSwitch subnet. clusteraid looks the server up
    in Robot and shows you what it found before you add it.
 3. The worker group name, then the worker servers, the same way. In `hybrid`
-   mode, change the `10.0.1.1` it fills in for the first worker: that's the
-   vSwitch's gateway to the HCloud network. Start at `10.0.1.2`.
+   mode, give the first worker `10.0.1.2`: `10.0.1.1` is the vSwitch's gateway
+   to the HCloud network.
 4. The API endpoint (`bare-metal` only): whether it's a Failover IP, and its
    IPv4 address. Without a Failover IP, use a control plane server's main IP.
 
@@ -185,7 +199,7 @@ every result:
   with a supported Kubernetes version and the Hetzner rules (an `apiToken` in
   every mode, Robot credentials for `bare-metal` and `hybrid`, a DNS name and
   not an IP for `loadBalancer.endpoint`).
-- HCloud sells the machine type of every HCloud worker group. This uses your
+- HCloud knows the machine type of every HCloud worker group. This uses your
   API token.
 - Docker is reachable and can run the K3D cluster.
 - Argo CD's deploy key can read kubeaid-config, with a warning if it can also
@@ -194,8 +208,8 @@ every result:
   pushed.
 
 It creates nothing in Hetzner and exits non-zero when a check fails, so it
-also works in CI. It doesn't check your Robot servers or DNS; bootstrap does
-that as it goes.
+also works in CI. Bootstrap checks your Robot servers and DNS records as it
+goes.
 
 ## The config files
 
@@ -234,7 +248,7 @@ cloud:
           labels:
             node-role.kubernetes.io/default: ""
             node.cluster.x-k8s.io/nodegroup: default
-          machineType: cpx32   # config generate writes cpx31, see above
+          machineType: cpx32
           minSize: 3
           maxSize: 6
           cpu: 4
@@ -245,10 +259,14 @@ cloud:
 filled in for VPN clusters. You can also run a single server with no load
 balancer and no NAT gateway: set `replicas: 1` and `nodeGroups.hcloud: []`.
 That server then needs at least 8 GB of RAM, and `endpoint` must be set to a
-DNS name you point at the server's public IP. clusteraid doesn't wait for that
-record or print the IP. Watch the HCloud console during bootstrap, and add the
-A record as soon as the control plane server appears: the node can't finish
-installing Kubernetes until the name resolves.
+DNS name you point at the server's public IP. Watch the HCloud console during
+bootstrap. When the control plane server appears, add the A record with its
+public IP straight away, with a short TTL. The node needs the name to finish
+installing Kubernetes, and Cluster API replaces a server that isn't up within 15
+minutes with a new one, which can have another IP.
+
+A single-node cluster stays without workers. If you want some, add the group
+before the first bootstrap.
 
 ### `bare-metal`
 
@@ -400,9 +418,8 @@ stops for you:
    Cluster API sets up first.
    Switching takes Hetzner 90 to 110 seconds.
 5. clusteraid sets up the new cluster, moves Cluster API into it (the pivot),
-   and syncs every Argo CD app. A VPN cluster also stops to wait for the
-   Keycloak, NetBird, STUN and TURN DNS names to resolve to the Traefik load
-   balancer (STUN and TURN to the Coturn Floating IP when there is one).
+   and syncs every Argo CD app. A VPN cluster also stops to wait for its
+   [DNS records](#vpn-clusters).
 6. With backups set up, it starts the first backup of the sealed-secrets keys
    and, on a VPN cluster, of the Keycloak and NetBird databases.
 
@@ -411,7 +428,11 @@ A new VPN cluster then asks for the NetBird operator's API key. See
 
 On `bare-metal` and `hybrid` the run ends with the host firewall lockdown,
 unless `cluster.lockdown` is `false`. When `cluster.lockdown` isn't set at all,
-bootstrap asks first.
+bootstrap asks first. The lockdown closes the Kubernetes API to the internet and
+pushes a branch to kubeaid-config that turns the firewall on in Git too. On
+GitHub it opens the pull request, elsewhere it prints the link to open one.
+Review and merge it before the next sync of the `cilium` app, which applies
+what's in Git.
 
 If the run stops halfway, fix the problem and run the same command again. See
 [Troubleshooting](troubleshooting.md), and
@@ -427,6 +448,10 @@ The kubeconfig is:
 ```sh
 export KUBECONFIG=~/.config/clusteraid/<cluster>/kubeconfigs/main.yaml
 ```
+
+The API is closed to the internet after the host firewall lockdown, on a VPN
+cluster, and on a cluster with `hcloudVPNCluster` set. For those,
+[open a way in](#reach-the-api-when-its-closed-to-the-internet) first.
 
 Then look at the cluster:
 
@@ -457,19 +482,51 @@ management cluster with `clusteraid cluster delete management`. You'll need
 it again for `cluster delete main` (see
 [Delete the cluster](#delete-the-cluster)).
 
-## VPN clusters
+### Reach the API when it's closed to the internet
 
-> [!WARNING]
-> A VPN cluster needs KubeAid `42.0.0` or newer in `forkURLs.kubeaid.version`.
-> Older releases have a NetBird chart that ignores most of the values clusteraid
-> writes. clusteraid `v0.35.0` and older is the other way round: use KubeAid
-> `41.2.0` there, because the newer chart rejects its values.
+Over NetBird, for a VPN cluster or a cluster that joined a mesh: follow
+[Use kubectl over the mesh](post-bootstrap.md#4-use-kubectl-over-the-mesh).
+
+Without NetBird, use an SSH tunnel to a control plane server. In `hcloud` mode
+it goes through the NAT gateway, see
+[kubectl from your laptop through an SSH tunnel](post-bootstrap.md#path-2-kubectl-from-your-laptop-through-an-ssh-tunnel).
+For `bare-metal` and `hybrid`:
+
+1. Open the tunnel, and leave it running. `allowSshFrom` must include your IP
+   address if you set it:
+
+   ```sh
+   ssh -N -L 6443:127.0.0.1:6443 -i <key file> root@<control plane public IP>
+   ```
+
+2. In another terminal, make a copy of the kubeconfig that goes through the
+   tunnel. Keep `main.yaml` as it is, clusteraid needs it:
+
+   ```sh
+   cd ~/.config/clusteraid/<cluster>/kubeconfigs
+   cp main.yaml tunnel.yaml
+   kubectl --kubeconfig tunnel.yaml config set-cluster <cluster> \
+     --server https://127.0.0.1:6443 --tls-server-name kubernetes
+   ```
+
+3. Use the copy:
+
+   ```sh
+   export KUBECONFIG=~/.config/clusteraid/<cluster>/kubeconfigs/tunnel.yaml
+   kubectl get nodes
+   clusteraid cluster status --kubeconfig "$KUBECONFIG"
+   ```
+
+## VPN clusters
 
 A VPN cluster runs Keycloak and a NetBird mesh that your other clusters and
 laptops join. It's `hcloud` only. Choose "A new VPN cluster" for "What are
 you setting up?" in `config generate`; it then asks for the Keycloak mode, the
 Keycloak, NetBird and control plane DNS names, an ACME email and the mesh's
 internal domain.
+
+A VPN cluster needs a clusteraid release newer than `v0.35.0`, and KubeAid
+`42.0.0` or newer in `forkURLs.kubeaid.version`.
 
 Bootstrap stops for these A records and shows the IP each one needs. It checks
 every 10 seconds and gives up after 10 minutes, so have your DNS provider open
@@ -478,8 +535,9 @@ and use a short TTL. For a cluster under `vpn.acme.com` they are:
 | Record | Points at | When |
 |---|---|---|
 | `api.vpn.acme.com` | The control plane load balancer | Before the management cluster starts. On a single-node cluster it's the server's public IP, and [bootstrap doesn't wait for it](#hcloud) |
-| `keycloak.vpn.acme.com`, `netbird.vpn.acme.com` | The Traefik load balancer | On the new cluster, once Traefik is up. Keycloak's record also in external mode |
-| `stun.vpn.acme.com`, `turn.vpn.acme.com` | The Traefik load balancer, or the `<cluster>-coturn` Floating IP with more than one control plane node | Right after the two above |
+| `netbird.vpn.acme.com` | The Traefik load balancer | On the new cluster, once Traefik is up |
+| `keycloak.vpn.acme.com` | The Traefik load balancer | At the same time, when clusteraid installs Keycloak (`managed` mode). A Keycloak you already run keeps its own record |
+| `stun.vpn.acme.com`, `turn.vpn.acme.com` | The Traefik load balancer, or the `<cluster>-coturn` Floating IP with more than one control plane node | Right after those |
 
 These documents cover it:
 
@@ -495,7 +553,13 @@ cluster joining a NetBird mesh?" and, if so and the mode is `bare-metal` or
 
 - HCloud groups scale between `minSize` and `maxSize` on their own; the
   cluster autoscaler adds servers when pods don't fit. To change the limits or
-  add a group, edit `nodeGroups.hcloud`.
+  add a group, edit `nodeGroups.hcloud` in `general.yaml` and run
+  `clusteraid cluster bootstrap` again. It sends the change to kubeaid-config as
+  on the first run, and syncs the apps. On a VPN cluster, or one with
+  `hcloudVPNCluster` set, first
+  [turn the load balancer's public interface on](post-bootstrap.md#path-3-turn-the-load-balancers-public-interface-back-on).
+  Bootstrap turns it off again at the end. On a hybrid cluster, run it from a
+  machine that can SSH to the dedicated servers.
 - For dedicated servers, see
   [Add a bare-metal worker](../operations/add-bare-metal-worker.md).
 
