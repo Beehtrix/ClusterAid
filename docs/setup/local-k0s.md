@@ -115,12 +115,12 @@ Same as for K3D: see [3. Add the deploy keys](local-k3d.md#3-add-the-deploy-keys
 clusteraid cluster bootstrap --configs-directory "$DEMO_DIR"
 ```
 
-The second step installs k0s. sudo may ask for your password first, on one
+The third step installs k0s. sudo may ask for your password first, on one
 line. While k0sctl works, the spinner shows its current phase and how long
 it's taken:
 
 ```text
-● [2/3] Installing k0s on this machine
+● [3/4] Installing k0s on this machine
   ✓ Cloned kubeaid-config repo
   sudo password for you, k0s installs as root:
   ✓ Raised the inotify limits containerd needs, in /etc/sysctl.d/99-clusteraid-k0s.conf

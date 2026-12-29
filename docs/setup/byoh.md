@@ -45,8 +45,8 @@ On the network:
 BYOH can only install the Kubernetes patch versions Platform9 publishes a
 bundle for, and the list depends on the Ubuntu release. `config generate`
 asks the registry and only offers those versions. When it can't reach the
-registry, it keeps the version you picked, and `config check` and bootstrap
-check it. The current list is in
+registry, it says so and offers all current Kubernetes versions. Then pick one
+from the list below; `config check` and bootstrap check it. The current list is in
 [Kubernetes version support](../reference/kubernetes-version-support.md).
 
 Your KubeAid version (`forkURLs.kubeaid.version`) must also ship the BYOH

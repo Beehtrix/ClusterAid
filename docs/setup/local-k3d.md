@@ -215,7 +215,7 @@ Two flags are useful for a demo:
 | `--skip-monitoring-setup` | Leave out kube-prometheus. Saves a container image build, disk space and memory |
 
 Bootstrap starts by printing where the config, outputs and log of the run
-are. Then it shows each step as `[1/3]` to `[3/3]`, with what it's waiting for
+are. Then it shows each step as `[1/4]` to `[4/4]`, with what it's waiting for
 and for how long. When it finishes, it checks that the cluster answers and
 prints the next steps. The full log of the run is in `$DEMO_DIR/logs/`.
 

@@ -47,9 +47,9 @@ cluster, and `local-k0s` installs k0s on the Linux machine you run it on.
 
 ## Stop, resume or change the answers
 
-Press Ctrl+C in `config generate` to stop. It offers to save the answers so
-far. Run the same command again and choose "Load existing" to go on from
-there.
+Press Ctrl+C in `config generate` to stop. It asks whether to save the answers
+so far: type `y`, because Enter alone means no. Run the same command again and
+choose "Load existing" to go on from there.
 
 A finished config can be loaded the same way, to change an answer. The files
 are written again from the answers when you confirm, so fields you added to
