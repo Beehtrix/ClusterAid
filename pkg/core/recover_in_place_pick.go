@@ -59,7 +59,7 @@ func inPlaceChoices(
 ) (choices []inPlaceChoice, notListed []unrestoredDatabase, err error) {
 	var databases []foundDatabase
 	for _, database := range backedUpDatabases() {
-		databases = append(databases, foundDatabase{database, databaseBackupValues(database.instance).Revision})
+		databases = append(databases, foundDatabase{database, databaseBackupValues(database.namespace, database.instance).Revision})
 	}
 
 	var data foundData

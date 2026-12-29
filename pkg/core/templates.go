@@ -347,8 +347,8 @@ func getTemplateValues(ctx context.Context) *TemplateValues {
 		BYOHVersion: compatibility.BYOHVersion(),
 
 		DisasterRecoveryConfig:  config.ParsedGeneralConfig.Cloud.DisasterRecovery,
-		KeycloakDatabaseBackup:  databaseBackupValues(constants.PostgresInstanceKeycloak),
-		NetBirdDatabaseBackup:   databaseBackupValues(constants.PostgresInstanceNetBird),
+		KeycloakDatabaseBackup:  databaseBackupValues(constants.NamespaceKeycloak, constants.PostgresInstanceKeycloak),
+		NetBirdDatabaseBackup:   databaseBackupValues(constants.NamespaceNetBird, constants.PostgresInstanceNetBird),
 		SealedSecretsBackupKeys: sealedSecretsBackupKeys(),
 
 		ObmondoConfig: config.ParsedGeneralConfig.Obmondo,

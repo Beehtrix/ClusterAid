@@ -237,7 +237,7 @@ func TestDrillDatabaseFiles(t *testing.T) {
 
 	store := readYAML(t, filepath.Join(clusterDir, "databases/keycloak/object-store.yaml"))
 	assert.Equal(t, "keycloak-pgsql-backups", subMap(t, store, "metadata")["name"])
-	assert.Equal(t, "s3://demo-backups/cnpg/keycloak", subMap(t, subMap(t, store, "spec"), "configuration")["destinationPath"])
+	assert.Equal(t, "s3://demo-backups/cnpg/keycloakx/keycloak", subMap(t, subMap(t, store, "spec"), "configuration")["destinationPath"])
 	assert.NotContains(t, subMap(t, store, "spec"), "retentionPolicy")
 }
 

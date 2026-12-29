@@ -224,7 +224,7 @@ func TestDrillKeysAreCheckedInEachBucket(t *testing.T) {
 	plan.keys[crmBucket] = config.S3Credentials{AccessKeyID: "crm-id"}
 	info := fakeObject{body: backupInfo("DONE", "2026-12-20 02:00:30+00:00")}
 	buckets := map[string]*fakeBucket{
-		"read-only-id": {objects: map[string]fakeObject{"cnpg/keycloak/revision-2/base/20261220T020000/backup.info": info}},
+		"read-only-id": {objects: map[string]fakeObject{"cnpg/keycloakx/keycloak/revision-2/base/20261220T020000/backup.info": info}},
 		"crm-id":       {objects: map[string]fakeObject{}},
 	}
 	clientOf := func(_ backupsBucket, keys config.S3Credentials) awsServices.S3API { return buckets[keys.AccessKeyID] }

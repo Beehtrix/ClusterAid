@@ -127,14 +127,14 @@ func TestTakeDatabaseInventory(t *testing.T) {
 	useRecoveryConfig(t, "42.1.0")
 	modified := func(value string) time.Time { return mustUTC(t, value) }
 	bucket := &fakeBucket{objects: map[string]fakeObject{
-		"cnpg/keycloak/revision-2/base/20261220T020000/backup.info": {body: backupInfo("DONE", "2026-12-20 02:00:30+00:00")},
-		"cnpg/keycloak/revision-2/base/20261221T020000/backup.info": {body: backupInfo("DONE", "2026-12-21 02:00:30.25+00:00")},
-		"cnpg/keycloak/revision-2/base/20261222T020000/backup.info": {body: backupInfo("FAILED", "2026-12-22 02:00:30+00:00")},
-		"cnpg/keycloak/revision-2/base/20261221T020000/data.tar":    {},
-		"cnpg/keycloak/revision-2/wals/0000000100000000/01.gz":      {modified: modified("2026-12-21T09:00:00Z")},
-		"cnpg/keycloak/revision-2/wals/0000000100000000/02.gz":      {modified: modified("2026-12-23T10:41:07Z")},
-		"cnpg/keycloak/revision-1/wals/0000000100000000/99.gz":      {modified: modified("2026-12-24T00:00:00Z")},
-		"cnpg/keycloak/logical_backups/1766455200.sql.gz":           {modified: modified("2026-12-24T00:00:00Z")},
+		"cnpg/keycloakx/keycloak/revision-2/base/20261220T020000/backup.info": {body: backupInfo("DONE", "2026-12-20 02:00:30+00:00")},
+		"cnpg/keycloakx/keycloak/revision-2/base/20261221T020000/backup.info": {body: backupInfo("DONE", "2026-12-21 02:00:30.25+00:00")},
+		"cnpg/keycloakx/keycloak/revision-2/base/20261222T020000/backup.info": {body: backupInfo("FAILED", "2026-12-22 02:00:30+00:00")},
+		"cnpg/keycloakx/keycloak/revision-2/base/20261221T020000/data.tar":    {},
+		"cnpg/keycloakx/keycloak/revision-2/wals/0000000100000000/01.gz":      {modified: modified("2026-12-21T09:00:00Z")},
+		"cnpg/keycloakx/keycloak/revision-2/wals/0000000100000000/02.gz":      {modified: modified("2026-12-23T10:41:07Z")},
+		"cnpg/keycloakx/keycloak/revision-1/wals/0000000100000000/99.gz":      {modified: modified("2026-12-24T00:00:00Z")},
+		"cnpg/keycloakx/keycloak/logical_backups/1766455200.sql.gz":           {modified: modified("2026-12-24T00:00:00Z")},
 	}}
 
 	inventories, err := takeDatabaseInventory(context.Background(), bucket)
@@ -227,7 +227,7 @@ func TestRestorePointQuestion(t *testing.T) {
 
 	t.Run("offers only an empty start without a backup", func(t *testing.T) {
 		got := view(databaseWithoutBackup())
-		assert.Contains(t, got, "There's no finished backup in cnpg/netbird/revision-1.")
+		assert.Contains(t, got, "There's no finished backup in cnpg/netbird/netbird/revision-1.")
 		assert.Contains(t, got, "> Start empty")
 		assert.NotContains(t, got, "Latest")
 	})

@@ -484,7 +484,7 @@ func TestRestoreInPlaceStopsAtTheFirstFailure(t *testing.T) {
 
 	assert.Contains(t, report, `CNPG says "Setting up primary"`)
 	assert.Contains(t, report, "keycloakx is down")
-	assert.Contains(t, report, "Its backups are untouched, in cnpg/keycloak/revision-2/")
+	assert.Contains(t, report, "Its backups are untouched, in cnpg/keycloakx/keycloak/revision-2/")
 	assert.Contains(t, report, "don't sync netbird in ArgoCD")
 	assert.Equal(t, oldUID(testNetBird), w.uidOf(t, testNetBird), "a working database isn't deleted after a failure")
 	assert.NotContains(t, w.events, "commit: back to normal after the recovery")
@@ -907,7 +907,7 @@ func TestDatabaseReady(t *testing.T) {
 
 func TestBackupFolderEmpty(t *testing.T) {
 	useRecoveryConfig(t, constants.OldestDatabaseRecoveryKubeAidVersion)
-	bucket := &fakeBucket{objects: map[string]fakeObject{"cnpg/keycloak/revision-10/wals/01.gz": {}}}
+	bucket := &fakeBucket{objects: map[string]fakeObject{"cnpg/keycloakx/keycloak/revision-10/wals/01.gz": {}}}
 
 	for revision, want := range map[int]bool{1: true, 10: false} {
 		empty, err := backupFolderEmpty(context.Background(), bucket, testKeycloak, revision)

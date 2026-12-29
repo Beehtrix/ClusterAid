@@ -483,12 +483,13 @@ type (
 	}
 
 	// DatabaseBackupsConfig is the bucket each database backs up to, in its own folder
-	// cnpg/<instance>/: point-in-time backups (base backups and WAL) in revision-N/, and
+	// cnpg/<namespace>/<instance>/: point-in-time backups (base backups and WAL) in revision-N/, and
 	// nightly dumps in logical_backups/.
 	DatabaseBackupsConfig struct {
 		// Endpoint is the URL of the S3 store, such as https://s3.example.com. Empty means AWS.
 		Endpoint string `yaml:"endpoint" validate:"omitempty,url"`
 
+		// BucketName is the bucket. Give each cluster its own: their folders have the same names.
 		BucketName string `yaml:"bucketName" validate:"required"`
 
 		// Region is the bucket's region. Empty means us-east-1.
