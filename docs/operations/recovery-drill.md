@@ -4,7 +4,8 @@
 databases there from their backups, reports which came back, and then offers to delete the copy. The live cluster
 keeps running and isn't changed.
 
-It works for Hetzner cloud (hcloud) clusters on KubeAid 42.1.0 or newer. It needs a terminal to ask its questions on.
+It works for Hetzner cloud (hcloud) clusters on KubeAid 42.1.0 or newer. It needs Docker on your machine, and a
+terminal to ask its questions on.
 
 It restores every Postgres that a rebuild can: Keycloak's and NetBird's, and each app's whose chart takes
 kubeaid-addons' restore settings. The other databases are listed as not tested, each with why.

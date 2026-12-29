@@ -21,6 +21,7 @@ A rebuild is the last resort. Check first whether less is enough:
 You need:
 
 - A terminal on a machine that reaches the backup buckets, the git server and the cloud provider.
+- Docker, running on that machine. Recover starts a temporary K3D cluster there.
 - Write access to `kubeaid-config`. Recover reads the cluster's `general.yaml` from there when this machine has none.
   With a checkout on this machine, point `--configs-directory` at the cluster's folder in it.
 - The cluster's `secrets.yaml`, with the cloud credentials and the keys of the backup buckets. It's never in git, so
