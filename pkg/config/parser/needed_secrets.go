@@ -17,6 +17,7 @@ import (
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
 	"github.com/Obmondo/clusteraid/pkg/globals"
+	"github.com/Obmondo/clusteraid/pkg/utils/randval"
 )
 
 // NeededSecret is a value this cluster needs in secrets.yaml.
@@ -36,6 +37,12 @@ type NeededSecret struct {
 
 	// OnlyIfSealed is set when a cluster may do without it.
 	OnlyIfSealed bool
+
+	// IfNew says what a new value means for the restored cluster.
+	IfNew string
+
+	// MakeNew makes a new value. It's nil when only the old one works.
+	MakeNew func() (string, error)
 
 	value func(*config.SecretsConfig) *string
 }
@@ -135,6 +142,7 @@ func sealedSecrets() []NeededSecret {
 		needed = append(needed, NeededSecret{
 			Field: "keycloak.adminPassword", Name: "Keycloak's admin password", MadeUp: true,
 			SealedIn: constants.NamespaceKeycloak + "/" + constants.SecretNameKeycloakAdmin, Key: "KEYCLOAK_PASSWORD",
+			IfNew: "The restored Keycloak keeps the old one, so ClusterAid couldn't log in with a new one.",
 			value: func(s *config.SecretsConfig) *string { return &section(&s.Keycloak).AdminPassword },
 		})
 	}
@@ -143,19 +151,26 @@ func sealedSecrets() []NeededSecret {
 			// Only a managed Keycloak's is made up. Another Keycloak gave its own.
 			Field: "keycloak.netBirdBackendClientSecret", Name: netBirdKeys, MadeUp: config.ManagedKeycloakEnabled(),
 			SealedIn: netBird, Key: constants.SecretKeyNetBirdIDPMgmtSecret,
+			IfNew: "The restored Keycloak keeps the old one, so NetBird couldn't log in to it with a new one.",
 			value: func(s *config.SecretsConfig) *string { return &section(&s.Keycloak).NetBirdBackendClientSecret },
 		}, NeededSecret{
 			Field: "netbird.datastoreEncryptionKey", Name: netBirdKeys, MadeUp: true,
 			SealedIn: netBird, Key: constants.SecretKeyNetBirdDatastoreKey,
-			value: func(s *config.SecretsConfig) *string { return &section(&s.NetBird).DatastoreEncryptionKey },
+			IfNew:   "NetBird's restored data is encrypted with it: with a new one, NetBird can't read that data.",
+			MakeNew: func() (string, error) { return randval.Base64Key(32) },
+			value:   func(s *config.SecretsConfig) *string { return &section(&s.NetBird).DatastoreEncryptionKey },
 		}, NeededSecret{
 			Field: "netbird.relayPassword", Name: netBirdKeys, MadeUp: true,
 			SealedIn: netBird, Key: constants.SecretKeyNetBirdRelayPassword,
-			value: func(s *config.SecretsConfig) *string { return &section(&s.NetBird).RelayPassword },
+			IfNew:   "Only NetBird's own services use it, so a new one is safe.",
+			MakeNew: randval.Password,
+			value:   func(s *config.SecretsConfig) *string { return &section(&s.NetBird).RelayPassword },
 		}, NeededSecret{
 			Field: "netbird.turnPassword", Name: netBirdKeys, MadeUp: true,
 			SealedIn: netBird, Key: constants.SecretKeyNetBirdTurnPassword,
-			value: func(s *config.SecretsConfig) *string { return &section(&s.NetBird).TurnPassword },
+			IfNew:   "Only NetBird's own services use it, so a new one is safe.",
+			MakeNew: randval.Password,
+			value:   func(s *config.SecretsConfig) *string { return &section(&s.NetBird).TurnPassword },
 		})
 	}
 	cluster := config.ParsedGeneralConfig.Cluster
@@ -164,6 +179,7 @@ func sealedSecrets() []NeededSecret {
 		needed = append(needed, NeededSecret{
 			Field: "netbird.apiKey", Name: "NetBird's API token", OnlyIfSealed: true,
 			SealedIn: constants.NamespaceNetBird + "/netbird-mgmt-api-key", Key: "NB_API_KEY",
+			IfNew: "Only NetBird can make a new one.",
 			value: func(s *config.SecretsConfig) *string { return &section(&s.NetBird).APIKey },
 		})
 	}
