@@ -108,12 +108,23 @@ reused.
 ### `resource_unavailable` when creating servers
 
 Bootstrap fails with `error during placement (resource_unavailable, ...)`.
-Either Hetzner is out of that server type in that location for now, and a later
-retry works, or the location doesn't offer the type at all (an Arm `CAX` type
-in an x86-only location, for example). In the second case set another
-`machineType` under `cloud.hetzner.controlPlane.hcloud` or
-`cloud.hetzner.nodeGroups.hcloud`, or another location, and run bootstrap
-again.
+Either Hetzner is out of that server type in that location for now, or the
+location doesn't offer the type at all (an Arm `CAX` type in an x86-only
+location, for example). Cluster API doesn't try that machine again by itself.
+
+If the type is only sold out for now, wait a bit, then delete the failed machine
+on the management cluster. Cluster API creates a new one in its place:
+
+```sh
+export KUBECONFIG=~/.config/clusteraid/<cluster>/kubeconfigs/management/host.yaml
+kubectl -n capi-cluster get machines
+kubectl -n capi-cluster delete machine <name>
+```
+
+Otherwise, set another `machineType` under `cloud.hetzner.controlPlane.hcloud`
+or `cloud.hetzner.nodeGroups.hcloud`, or another location. Then delete the
+template and the machines [as below](#hcloudmachinetemplatespec-is-immutable-when-argo-cd-syncs),
+and run bootstrap again.
 
 ### `HCloudMachineTemplate.Spec is immutable` when Argo CD syncs
 
@@ -123,12 +134,15 @@ version and machine image by creating new templates and rolling the machines
 onto them. On Hetzner that command is still in progress, not ready for general
 use.
 
-If the cluster never came up, delete the machines and the template on the
-management cluster, then run bootstrap again:
+If the cluster never came up, delete the template and then the machines on the
+management cluster, and run bootstrap again. In the other order, Cluster API
+makes the new machines from the old template:
 
 ```sh
-kubectl -n capi-cluster delete machine -l cluster.x-k8s.io/cluster-name=<cluster>
+export KUBECONFIG=~/.config/clusteraid/<cluster>/kubeconfigs/management/host.yaml
+kubectl -n capi-cluster get hcloudmachinetemplates
 kubectl -n capi-cluster delete hcloudmachinetemplate <name>
+kubectl -n capi-cluster delete machine -l cluster.x-k8s.io/cluster-name=<cluster>
 ```
 
 If a Machine hangs on its finalizer and you know the server is already gone
