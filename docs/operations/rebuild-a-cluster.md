@@ -27,7 +27,12 @@ You need:
   keep a copy in a safe place outside the cluster. When it isn't on this machine, recover asks for your copy.
 - **Without that file, its values**: the cloud login and the keys of the backup buckets. Recover asks for them, and reads
   the secrets that bootstrap generated back from `kubeaid-config`, with the sealed-secrets keys in the backups. If it can't
-  read one back, it names it and stops: a new one wouldn't match the restored data.
+  read one back, it asks you to paste it. It can also make NetBird's keys anew, and says what that breaks. Keycloak's
+  passwords can't be new: the restored Keycloak keeps the old ones.
+- **The SSH keys that `general.yaml` names.** A `general.yaml` from another computer names that computer's files. Recover
+  asks for each one that isn't on this machine. For git and the servers, your YubiKey or SSH agent works too. For Argo CD
+  it can make a new key, which you add to the repository, read-only.
+- **Backup settings** in `general.yaml` (`cloud.disasterRecovery`). Without them, recover stops before it asks for anything.
 - **KubeAid 42.1.0 or newer** in `general.yaml`.
 - **Someone who can merge pull requests** in `kubeaid-config`. There are up to three.
 - **Access to DNS**, in case the ingress IP changes.

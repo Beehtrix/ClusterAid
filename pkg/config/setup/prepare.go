@@ -44,7 +44,16 @@ func prepare(ctx context.Context, recovery *Recovery) error {
 	if err := getGeneralConfig(ctx, recovery); err != nil {
 		return err
 	}
-	parser.ParseGeneralConfig(ctx)
+	parser.ReadGeneralConfig(ctx)
+	if recovery != nil {
+		if err := recovery.checkBeforeAsking(); err != nil {
+			return err
+		}
+		if err := recovery.findMissingFiles(ctx); err != nil {
+			return err
+		}
+	}
+	parser.HydrateGeneralConfig(ctx)
 
 	// The cluster is known now, and with it the one place every output of
 	// this run lands.

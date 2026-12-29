@@ -46,6 +46,7 @@ var (
 	askSecretsFileFn   = askSecretsFile
 	askLoginFn         = prompt.AskLoginAndBucketKeys
 	askSecretFn        = prompt.AskSecret
+	askLostSecretFn    = askLostSecret
 )
 
 // getSecrets asks for the secrets.yaml that isn't in any of the places looked in, and writes it once
@@ -188,19 +189,25 @@ func (r *Recovery) typeSecrets(ctx context.Context) ([]byte, error) {
 			sealed = append(sealed, secret)
 		}
 	}
-	// First, so a cluster whose secrets can't be read back stops before anything is typed.
-	manifests, err := r.sealedManifests(ctx, sealed)
+	manifests, lost, err := r.sealedManifests(ctx, sealed)
 	if err != nil {
 		return nil, err
 	}
 
 	// Failure reports leave out what's in here.
 	secrets := config.ParsedSecretsConfig
+	// First, so whoever has to stop here hasn't typed anything yet.
+	if err := askLostSecrets(ctx, secrets, lost); err != nil {
+		return nil, err
+	}
 	backups, err := r.askLoginAndReadKeys(ctx, secrets, manifests)
 	if err != nil {
 		return nil, err
 	}
-	if err := readBack(secrets, manifests, backups); err != nil {
+	if lost, err = readBack(secrets, manifests, backups); err != nil {
+		return nil, err
+	}
+	if err := askLostSecrets(ctx, secrets, lost); err != nil {
 		return nil, err
 	}
 
@@ -232,75 +239,112 @@ type sealedManifest struct {
 // mustOpen reports whether the operator can't be asked for the value instead.
 func (m sealedManifest) mustOpen() bool { return m.MadeUp || m.OnlyIfSealed }
 
-// sealedManifests reads the values' SealedSecrets from kubeaid-config, without the ones it lacks. A
-// value that bootstrap generated must be there.
-func (r *Recovery) sealedManifests(ctx context.Context, sealed []parser.NeededSecret) ([]sealedManifest, error) {
+// sealedManifests reads the values' SealedSecrets from kubeaid-config, without the ones it lacks. lost
+// are the values that should be there, but can't be read back.
+func (r *Recovery) sealedManifests(
+	ctx context.Context, sealed []parser.NeededSecret,
+) (manifests []sealedManifest, lost []lostSecret, err error) {
 	if len(sealed) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	fork := config.ParsedGeneralConfig.Forks.KubeaidConfigFork
 	repo := r.repo
 	if repo == nil {
-		var err error
 		progress.While(os.Stderr, "Reading the SealedSecrets in kubeaid-config", func() {
 			repo, err = openOwnConfigRepoFn(ctx, fork.URL)
 		})
 		if err != nil {
-			return nil, fmt.Errorf("reading the SealedSecrets in %s: %w", fork.URL, err)
+			return nil, nil, fmt.Errorf("reading the SealedSecrets in %s: %w", fork.URL, err)
 		}
 	}
 
-	var manifests []sealedManifest
-	var lost []parser.NeededSecret
 	for _, secret := range sealed {
 		file := path.Join("k8s", fork.Directory, "sealed-secrets", secret.SealedIn+".yaml")
 		contents, err := repo.File(file)
 		if errors.Is(err, fs.ErrNotExist) {
 			if secret.MadeUp {
-				lost = append(lost, secret)
+				lost = append(lost, lostSecret{secret, "kubeaid-config doesn't have it sealed in k8s/" + fork.Directory + "."})
 			}
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("reading %s from kubeaid-config: %w", file, err)
+			return nil, nil, fmt.Errorf("reading %s from kubeaid-config: %w", file, err)
 		}
 		inFile, err := kubernetes.DecodeSealedSecrets(contents)
 		if err != nil {
-			return nil, fmt.Errorf("parsing %s from kubeaid-config: %w", file, err)
+			return nil, nil, fmt.Errorf("parsing %s from kubeaid-config: %w", file, err)
 		}
 		for i := range inFile {
 			inFile[i].Namespace = cmp.Or(inFile[i].Namespace, path.Dir(secret.SealedIn))
 		}
 		manifests = append(manifests, sealedManifest{secret, inFile})
 	}
-	if len(lost) > 0 {
-		return nil, cantReadBack(lost, "kubeaid-config doesn't have them sealed in k8s/"+fork.Directory)
-	}
 
 	recovery := config.ParsedGeneralConfig.Cloud.DisasterRecovery
 	if recovery != nil && recovery.SealedSecretsBackups.BucketName != "" {
-		return manifests, nil
+		return manifests, lost, nil
 	}
 	for _, manifest := range manifests {
 		if manifest.mustOpen() {
-			lost = append(lost, manifest.NeededSecret)
+			lost = append(lost, lostSecret{manifest.NeededSecret, "general.yaml has no sealed-secrets bucket, with the keys that open it."})
 		}
 	}
-	if len(lost) > 0 {
-		return nil, cantReadBack(lost, "general.yaml has no sealed-secrets bucket, with the keys that open them")
-	}
-	return nil, nil
+	return nil, lost, nil
 }
 
-// cantReadBack names the values that stop the run.
-func cantReadBack(lost []parser.NeededSecret, why string) error {
-	var names []string
+// lostSecret is a value that can't be read back from kubeaid-config, and why.
+type lostSecret struct {
+	parser.NeededSecret
+	why string
+}
+
+func askLostSecrets(ctx context.Context, secrets *config.SecretsConfig, lost []lostSecret) error {
 	for _, secret := range lost {
-		names = append(names, fmt.Sprintf("%s (sealed in %s)", secret.Field, secret.SealedIn))
+		value, err := askLostSecretFn(ctx, secret)
+		if err != nil {
+			return err
+		}
+		*secret.In(secrets) = value
 	}
-	failure.MarkConfigMistake()
-	return fmt.Errorf("can't read these back: %s. New ones wouldn't match the restored data, so recover needs "+
-		"your copy of secrets.yaml. Nothing was changed:\n  %s", why, strings.Join(names, "\n  "))
+	return nil
+}
+
+type lostSecretChoice int
+
+const (
+	lostSecretPaste lostSecretChoice = iota + 1
+	lostSecretNew
+	lostSecretStop
+)
+
+// askLostSecret has the operator paste the value, or makes a new one where that can work.
+func askLostSecret(ctx context.Context, lost lostSecret) (string, error) {
+	choice := lostSecretPaste
+	if err := ui.NewForm(huh.NewGroup(lostSecretQuestion(lost, &choice))).RunWithContext(ctx); err != nil {
+		return "", err
+	}
+	switch choice {
+	case lostSecretNew:
+		return lost.MakeNew()
+	case lostSecretStop:
+		return "", huh.ErrUserAborted
+	case lostSecretPaste:
+	}
+	return askSecretFn(ctx, lost.Field+":")
+}
+
+func lostSecretQuestion(lost lostSecret, choice *lostSecretChoice) *huh.Select[lostSecretChoice] {
+	options := []huh.Option[lostSecretChoice]{
+		huh.NewOption("Paste it          from your copy of secrets.yaml, or your password store", lostSecretPaste),
+	}
+	if lost.MakeNew != nil {
+		options = append(options, huh.NewOption("Make a new one    if you don't have it any more", lostSecretNew))
+	}
+	return huh.NewSelect[lostSecretChoice]().
+		Title("Can't read " + lost.Field + " back from kubeaid-config.").
+		Description(lost.why + "\n" + lost.IfNew).
+		Options(append(options, huh.NewOption("Stop              nothing was changed", lostSecretStop))...).
+		Value(choice)
 }
 
 // askLoginAndReadKeys asks for the login and the buckets' keys, again when they don't read the
@@ -357,14 +401,15 @@ func useAWSLogin(login *config.AWSCredentials) {
 	utils.MustSetEnv(constants.EnvNameAWSSessionToken, login.AWSSessionToken)
 }
 
-// readBack puts the values in the manifests into secrets, and says which.
-func readBack(secrets *config.SecretsConfig, manifests []sealedManifest, backups []kubernetes.SealedSecretsKeyBackup) error {
+// readBack puts the values in the manifests into secrets, and says which. lost are the ones it can't open.
+func readBack(
+	secrets *config.SecretsConfig, manifests []sealedManifest, backups []kubernetes.SealedSecretsKeyBackup,
+) (lost []lostSecret, err error) {
 	var names []string
-	var lost []parser.NeededSecret
 	for _, manifest := range manifests {
 		opened, _, err := kubernetes.OpenSealedSecrets(manifest.sealed, backups)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		value := ""
 		for _, secret := range opened {
@@ -380,16 +425,13 @@ func readBack(secrets *config.SecretsConfig, manifests []sealedManifest, backups
 			continue
 		}
 		if manifest.mustOpen() {
-			lost = append(lost, manifest.NeededSecret)
+			lost = append(lost, lostSecret{manifest.NeededSecret, "The backed-up sealed-secrets keys don't open it."})
 		}
-	}
-	if len(lost) > 0 {
-		return cantReadBack(lost, "the backed-up sealed-secrets keys don't open them")
 	}
 	if len(names) > 0 {
 		fmt.Fprintln(os.Stderr, "Read from kubeaid-config: "+strings.Join(names, ", "))
 	}
-	return nil
+	return lost, nil
 }
 
 // secretsYAML is secrets.yaml's contents, without what the cluster doesn't have.

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	sealedSecretsV1Aplha1 "github.com/bitnami-labs/sealed-secrets/pkg/apis/sealedsecrets/v1alpha1"
@@ -90,8 +91,10 @@ func startTyping(t *testing.T, keycloak string) *typing {
 	t.Helper()
 	home := useMachine(t)
 	origSource, origFile, origLogin, origSecret, origOwnRepo := askSecretsSourceFn, askSecretsFileFn, askLoginFn, askSecretFn, openOwnConfigRepoFn
+	origLost := askLostSecretFn
 	t.Cleanup(func() {
 		askSecretsSourceFn, askSecretsFileFn, askLoginFn, askSecretFn, openOwnConfigRepoFn = origSource, origFile, origLogin, origSecret, origOwnRepo
+		askLostSecretFn = origLost
 	})
 
 	general := config.ParsedGeneralConfig
@@ -107,6 +110,10 @@ func startTyping(t *testing.T, keycloak string) *typing {
 	run.ReadKeyBackups = func(context.Context) ([]kubernetes.SealedSecretsKeyBackup, error) { return run.backups, nil }
 
 	openOwnConfigRepoFn = func(context.Context, string) (configRepo, error) { return run.repo, nil }
+	askLostSecretFn = func(_ context.Context, lost lostSecret) (string, error) {
+		t.Fatal("asked for " + lost.Field)
+		return "", nil
+	}
 	askSecretsSourceFn = func(context.Context, []string) (secretsSource, error) { return secretsTyped, nil }
 	askLoginFn = func(_ context.Context, secrets *config.SecretsConfig, problem string) error {
 		run.problems = append(run.problems, problem)
@@ -185,51 +192,97 @@ func TestTypedSecretsAskForWhatIsntSealed(t *testing.T) {
 	assert.Equal(t, "typed one", config.ParsedSecretsConfig.ACME.CloudflareAPIToken)
 }
 
-func TestTypedSecretsStop(t *testing.T) {
+// A value that can't be read back is asked for, and the ones that are fine to make new say so.
+func TestLostSecretsAreAskedFor(t *testing.T) {
+	const field, sealedIn = "keycloak.adminPassword", "k8s/demo/sealed-secrets/keycloakx/keycloak-admin.yaml"
+	everyKey := []string{
+		"keycloak.adminPassword", "keycloak.netBirdBackendClientSecret", "netbird.datastoreEncryptionKey",
+		"netbird.relayPassword", "netbird.turnPassword", "netbird.apiKey",
+	}
 	for name, test := range map[string]struct {
 		change func(*testing.T, *typing)
+		why    string
 		want   []string
 		typed  bool
 	}{
 		"a generated value isn't sealed": {
-			change: func(_ *testing.T, run *typing) {
-				delete(run.repo, "k8s/demo/sealed-secrets/keycloakx/keycloak-admin.yaml")
-			},
-			want: []string{"keycloak.adminPassword (sealed in keycloakx/keycloak-admin)", "Nothing was changed"},
+			change: func(_ *testing.T, run *typing) { delete(run.repo, sealedIn) },
+			why:    "kubeaid-config doesn't have it sealed", want: []string{field},
 		},
 		"no bucket with the keys": {
 			change: func(*testing.T, *typing) { config.ParsedGeneralConfig.Cloud.DisasterRecovery = nil },
-			want:   []string{"no sealed-secrets bucket", "netbird.relayPassword", "netbird.apiKey"},
+			why:    "general.yaml has no sealed-secrets bucket", want: everyKey,
 		},
 		"the keys don't open them": {
 			change: func(t *testing.T, run *typing) {
 				t.Helper()
 				_, run.backups = backedUpKey(t)
 			},
-			want:  []string{"don't open them", "netbird.turnPassword (sealed in netbird/netbird)", "netbird.apiKey"},
-			typed: true,
-		},
-		"kubeaid-config can't be read": {
-			change: func(*testing.T, *typing) {
-				openOwnConfigRepoFn = func(context.Context, string) (configRepo, error) { return nil, errors.New("no route") }
-			},
-			want: []string{"no route"},
+			why: "keys don't open it", want: everyKey, typed: true,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			run := startTyping(t, constants.KeycloakModeManaged)
 			test.change(t, run)
+			var asked []string
+			askLostSecretFn = func(_ context.Context, lost lostSecret) (string, error) {
+				assert.Contains(t, lost.why, test.why)
+				assert.Equal(t, test.typed, len(run.problems) > 0, "asks before the login is typed, when it can")
+				asked = append(asked, lost.Field)
+				return "given " + lost.Field, nil
+			}
 
 			_, err := run.get(t)
-			require.Error(t, err)
-			for _, want := range test.want {
-				require.ErrorContains(t, err, want)
+			require.NoError(t, err)
+			assert.Equal(t, test.want, asked)
+
+			contents, err := os.ReadFile(filepath.Join(run.configs, "secrets.yaml"))
+			require.NoError(t, err)
+			for _, field := range test.want {
+				assert.Contains(t, string(contents), "given "+field)
 			}
-			assert.NotContains(t, err.Error(), "made up")
-			assert.Equal(t, test.typed, len(run.problems) > 0, "stops before anything is typed, when it can")
-			run.wroteNothing(t)
 		})
 	}
+
+	t.Run("stopping there writes nothing", func(t *testing.T) {
+		run := startTyping(t, constants.KeycloakModeManaged)
+		delete(run.repo, sealedIn)
+		askLostSecretFn = func(context.Context, lostSecret) (string, error) { return "", huh.ErrUserAborted }
+
+		_, err := run.get(t)
+		require.ErrorIs(t, err, huh.ErrUserAborted)
+		run.wroteNothing(t)
+	})
+}
+
+func TestLostSecretQuestion(t *testing.T) {
+	startTyping(t, constants.KeycloakModeManaged)
+	for _, secret := range parser.NeededSecrets() {
+		if !secret.MadeUp {
+			continue
+		}
+		t.Run(secret.Field, func(t *testing.T) {
+			picked := lostSecretPaste
+			view := lostSecretQuestion(lostSecret{secret, "the keys don't open it"}, &picked).View()
+
+			assert.Contains(t, view, secret.Field)
+			assert.Contains(t, view, "the keys don't open it")
+			assert.Contains(t, view, "Paste it")
+			assert.Contains(t, view, "Stop")
+			canBeNew := secret.Field != "keycloak.adminPassword" && secret.Field != "keycloak.netBirdBackendClientSecret"
+			assert.Equal(t, canBeNew, strings.Contains(view, "Make a new one"))
+		})
+	}
+}
+
+func TestTypedSecretsStopWithoutKubeAidConfig(t *testing.T) {
+	run := startTyping(t, constants.KeycloakModeManaged)
+	openOwnConfigRepoFn = func(context.Context, string) (configRepo, error) { return nil, errors.New("no route") }
+
+	_, err := run.get(t)
+	require.ErrorContains(t, err, "no route")
+	assert.Empty(t, run.problems)
+	run.wroteNothing(t)
 }
 
 func TestTypedSecretsAskAgainWhenTheKeysCantBeRead(t *testing.T) {

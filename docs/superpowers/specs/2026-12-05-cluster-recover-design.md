@@ -123,7 +123,7 @@ No KubeAid cluster has been fully recovered from its backups yet. When this desi
 | AWS and Azure | AWS moves to the same S3-with-keys setup as every provider, trading IAM roles for fixed keys; bucket names in `cloud.disasterRecovery` carry over. Azure keeps Blob storage in v1 (2026-12-07). Each key is scoped to its own bucket: an IAM user whose policy allows only that bucket, so a leaked key reaches nothing else. That's the price of one setup on every provider, and of the read-only keys drills depend on, which IAM roles would make awkward (2026-12-23). |
 | Restore in place | Databases only in v1; volumes later (2026-12-07). |
 | Backup encryption | None in v1. The key backup stays as today, gzipped and uploaded, and etcd snapshots aren't encrypted. Both are fixed together later, with the security work; until then each bucket's keys are the only lock (2026-12-07). |
-| New machine | Recovery checks `secrets.yaml`. If it's missing, the CLI asks for a copy of the file, or for the logins and bucket keys; what bootstrap generated is then read back from the SealedSecrets in kubeaid-config (2026-12-28). Recovery never makes up a secret, because a new one wouldn't match the restored data (2026-12-07). |
+| New machine | Recovery checks `secrets.yaml`. If it's missing, the CLI asks for a copy of the file, or for the logins and bucket keys; what bootstrap generated is then read back from the SealedSecrets in kubeaid-config (2026-12-28). Recovery never makes up a secret by itself, because a new one may not match the restored data (2026-12-07); for a value that can't be read back, the operator pastes it, or picks a new one where that can work (2026-12-29). |
 | Old cluster off | Before disaster recovery's commit 1, the CLI checks the old nodes through the provider API. If any still run, it lists them and powers them off once the operator types the cluster name. If the API doesn't answer, the operator types the cluster name to confirm the nodes are off. "Control plane lost" runs the same check before it restores etcd (2026-12-15). It runs only before commit 1: on a rerun, nodes with the cluster's names may be the new ones (2026-12-23). See 6b. |
 | Drill keys | A drill asks for read-only keys for each bucket, and the CLI seals them into the drill's copy in place of every live bucket key. A backup job that still runs in the copy then fails instead of writing to the live buckets. The drill still turns backups off (2026-12-15). |
 | Backup alerts | When bootstrap turns backups on, it also turns on an alert for each: CNPG's own backup rules (KubeAid ships them off), the age of the newest sealed-secrets key backup, and Velero's backup age where KubeAid has no alert yet. The rules live in KubeAid's charts; the CLI switches them on (2026-12-15). Alerts for etcd snapshots come with the peer's work. |
@@ -149,7 +149,7 @@ The screens use the CLI's own style: huh forms, `printBox` summaries, and the me
 
 The config comes from `~/.config/clusteraid/demo-cluster/configs` (via `--cluster-name`) or from `--configs-directory`, as for every command. If `general.yaml` is missing (the laptop is gone, or another operator runs this), the CLI offers to fetch the copy bootstrap already commits as `clusteraid.general.yaml` (task 4). A cluster last bootstrapped before the rename has it as `kubeaid-cli.general.yaml`, so the CLI falls back to that name. Today every `cluster` command refuses to start without local config, so recover needs that gate opened. The folder in kubeaid-config can differ from the cluster name; if it isn't found, the CLI asks for it. With a checkout of kubeaid-config as `--configs-directory`, or the cluster's folder in it, the CLI uses the committed copy there.
 
-Then the CLI looks for `secrets.yaml`: in the configs directory, the cluster's folder in the checkout, and the cluster's own directory under `~/.config/clusteraid`. If it's missing, the operator gives a copy of the file, or types the provider credentials (the same inputs as `config generate`) and the bucket keys. For the typed ones, the CLI reads the secrets bootstrap generated back from the SealedSecrets in kubeaid-config, opened with the backed-up sealed-secrets keys: NetBird's datastore key, relay and TURN passwords, and with managed Keycloak its admin password and NetBird's client secret. If one can't be read back, or a given file lacks one, the CLI names it and stops. Recovery never makes up a secret, because a new one wouldn't match the restored data. In a git checkout, the file goes to the cluster's own directory instead (2026-12-28).
+Then the CLI looks for `secrets.yaml`: in the configs directory, the cluster's folder in the checkout, and the cluster's own directory under `~/.config/clusteraid`. If it's missing, the operator gives a copy of the file, or types the provider credentials (the same inputs as `config generate`) and the bucket keys. For the typed ones, the CLI reads the secrets bootstrap generated back from the SealedSecrets in kubeaid-config, opened with the backed-up sealed-secrets keys: NetBird's datastore key, relay and TURN passwords, and with managed Keycloak its admin password and NetBird's client secret. If one can't be read back, the CLI asks for it. NetBird's three can also be made anew, and the question says what that breaks: the restored data can't be read without the old datastore key. Keycloak's two can't, because the restored Keycloak keeps the old ones. If a given file lacks one, the CLI names it and stops. In a git checkout, the file goes to the cluster's own directory instead (2026-12-28).
 
 On a new machine, the CLI also needs, and checks before the first question:
 - **Git access to kubeaid-config:** an SSH key or agent that can read it, for the first fetch of `clusteraid.general.yaml`, and push to it, for commits 1 and 2. With the GitHub App, its login (kept in memory for the run) opens and merges the pull requests. If the branch needs signed commits, the signing key too.
@@ -178,6 +178,24 @@ Then, without a `secrets.yaml`:
  ┃   Type in what's needed    if you don't have the file any more
  ┃   Stop                     nothing was changed
 ```
+
+A fetched `general.yaml` can name key files that exist only on the computer that bootstrapped the cluster. Before it reads any, the CLI asks for each one that isn't here, once per file, and saves the answers in `general.yaml` (in a git checkout they hold for this run only). Without a terminal, or with `--yes`, it lists them all and stops (2026-12-29):
+
+```text
+ ┃ The key for git and the servers isn't on this machine.
+ ┃ general.yaml has it at /home/colleague/.ssh/operator
+ ┃ > Use my YubiKey or SSH agent
+ ┃   Read it from another file
+ ┃   Stop                         nothing was changed
+
+ ┃ Argo CD's key for kubeaid-config isn't on this machine.
+ ┃ general.yaml has it at /home/colleague/.ssh/argocd
+ ┃ > Read it from another file
+ ┃   Make a new one               you add it to the repository, read-only
+ ┃   Stop                         nothing was changed
+```
+
+Even before that, a cluster without `cloud.disasterRecovery` stops, because the whole cluster can't be rebuilt. If the kind isn't chosen yet, the CLI only warns: the control plane and apps' databases have backup settings of their own (2026-12-29).
 
 Last, the CLI checks `forkURLs.kubeaid.version` in `general.yaml`. ClusterAid no longer writes Velero's plugin images: KubeAid's velero chart loads them, but only from the release that added this. A cluster still on an older KubeAid release would get Velero with no plugin, and the restore couldn't read any backup. So the CLI stops before changing anything and names the release to move to. That move is a normal reviewed PR, best made long before a disaster.
 
