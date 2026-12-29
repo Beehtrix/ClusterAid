@@ -10,7 +10,7 @@ normally uses as a temporary management cluster is the cluster you end up
 with.
 
 <p align="center">
-  <a href="https://github.com/user-attachments/assets/b8f5fe34-6de3-4302-a3a8-958ed89ac78f"><img src="../images/clusteraid-local-demo.gif" width="900" alt="This guide from start to finish: config generate adds the deploy keys with gh, config check passes, cluster bootstrap opens and merges its pull request, and cluster status shows every app Synced and Healthy"></a>
+  <a href="https://github.com/user-attachments/assets/b8f5fe34-6de3-4302-a3a8-958ed89ac78f"><img src="../images/clusteraid-local-demo.gif" width="900" alt="This guide from start to finish: config generate adds the deploy keys, config check passes, cluster bootstrap opens and merges its pull request, and cluster status shows every app Synced and Healthy"></a>
 </p>
 
 <p align="center"><sub>This guide from start to finish, with the waits sped up.
@@ -32,7 +32,7 @@ with.
 
 ## 1. Create the config repository
 
-Create a new **private** repository on GitHub, for example `kubeaid-config`.
+Create a new private repository on GitHub, for example `kubeaid-config`.
 It can be empty. The CLI pushes the cluster's configuration into it, under
 `k8s/<cluster>/`, and Argo CD reads it from there.
 
@@ -62,28 +62,35 @@ The prompt asks these questions, in this order:
 |---|---|
 | Cloud provider | `local-k3d (K3s in Docker, on this machine)` |
 | Cluster name | Any name, for example `kubeaid-demo` |
-| K8s version profile | Keep the default, usually **Balanced**. See [Which K3s image the cluster runs](#which-k3s-image-the-cluster-runs) |
-| Who should reach the cluster's API? | **Only this machine**. See [Reach the cluster from your LAN](#reach-the-cluster-from-your-lan) |
-| Git host for kubeaid-config: | **GitHub**. Enter the code it shows at github.com/login/device. Nothing is saved: bootstrap now reuses the login, a later run asks again |
-| kubeaid-config repo: | Your `kubeaid-config` repository, or **Create a new private repo…** |
-| Deploy keys | **Create new keys and add them for me** |
+| K8s version profile | Keep the default, usually "Balanced". See [Which K3s image the cluster runs](#which-k3s-image-the-cluster-runs) |
+| Who should reach the cluster's API? | "Only this machine". See [Reach the cluster from your LAN](#reach-the-cluster-from-your-lan) |
+| Git host for kubeaid-config: | "GitHub". Enter the code it shows at github.com/login/device. Nothing is saved: bootstrap now reuses the login, a later run asks again |
+| kubeaid-config repo: | Your `kubeaid-config` repository, or "Create a new private repo…" |
+| Deploy keys: | "Create new keys and add them for me" |
 | Looks good? | Yes |
+| Bootstrap the cluster now? | "Bootstrap now" runs [step 4](#4-bootstrap) right away, with the same GitHub login. "Later" lists the next steps |
 
-A build of your own has no GitHub App, so it asks for the SSH URL
+A build of your own, from `make build`, has no GitHub App, so it asks for the SSH URL
 (`git@github.com:YOUR_GITHUB_USER/kubeaid-config.git`) and for each key
-instead: pick **Create a new key** for both and keep the default paths,
+instead: pick "Create a new key" for both and keep the default paths,
 `~/.ssh/kubeaid-demo-argocd` and `~/.ssh/kubeaid-demo-push`.
 
 K3D doesn't ask about a NetBird mesh, the security apps or
 Obmondo support, and leaves them out. To join a mesh, set `cluster.netbird` in
 `general.yaml` before you bootstrap. To run the security apps, set
 `cluster.security.vulnerabilityScanning` or `cluster.security.runtimeDetection`
-to `true`. Running `config generate` again then asks about the mesh, with
-your settings filled in.
+to `true`.
 
-After the last answer, the prompt writes `general.yaml` and `secrets.yaml` to
-`$DEMO_DIR`, then lists the next steps. The first is adding the two public keys,
-covered in [step 3](#3-add-the-deploy-keys).
+If you run `config generate` again and load the config, it asks about the mesh
+with your settings filled in, but turns the security apps off again. Set them
+once more afterwards.
+
+After "Looks good?", the prompt writes `general.yaml` and `secrets.yaml` to
+`$DEMO_DIR`, adds the keys on GitHub and lists them. It then asks
+"Bootstrap the cluster now?", which starts on "Bootstrap now" for
+`local-k3d`. With a build of your own it doesn't ask: it lists the next steps,
+the first being adding the two public keys, covered in
+[step 3](#3-add-the-deploy-keys).
 
 For the `local` provider `secrets.yaml` stays empty with these answers. The
 part of `general.yaml` worth checking is the Git setup (the rest of the file
@@ -143,7 +150,7 @@ both keys after the review, and its closing screen lists them. See
 [GitHub App login](../architecture/github-app-login.md).
 
 With a build of your own, open your `kubeaid-config` repository on GitHub,
-go to **Settings** → **Deploy keys** → **Add deploy key**, and add each key
+go to **Settings > Deploy keys > Add deploy key**, and add each key
 the CLI printed:
 
 | Title | Key | Allow write access |
@@ -188,16 +195,15 @@ What happens:
 2. It installs Sealed Secrets, renders the cluster's configuration into the
    clone, and pushes it to the branch `kubeaid-<folder>-setup`, after the cluster's
    folder in the repo (`k8s/<folder>/`, the cluster name unless you set
-   `forks.kubeaidConfig.directory`). A run after one that stopped adds its commit
+   `forkURLs.kubeaidConfig.directory`). A run after one that stopped adds its commit
    on top of that branch, so its open pull request is reused. When someone else
    made the branch's last commit, the run asks before replacing their changes.
 3. It opens the pull request on GitHub and merges it. When it can't, for
    example with a build of your own or when the branch needs a review, it
-   prints a box with the link and waits. Open the link, merge the pull request
-   with **Create a merge commit**, then press ENTER in the terminal. The CLI
-   checks that its commit is on the default branch and asks again if it is
-   not. **Squash and merge** and **Rebase and merge** put new commits on the
-   default branch instead, so the check never passes.
+   prints a box with the link and waits. Open the link, merge the pull request,
+   then press ENTER in the terminal. It asks again until the change is there.
+   Use **Create a merge commit** if you can; the
+   [setup overview](README.md#the-pull-request) says why.
 4. It installs Argo CD, which reads the merged configuration with the deploy
    key and syncs the applications.
 
@@ -221,7 +227,12 @@ export KUBECONFIG="$DEMO_DIR/kubeconfigs/management/host.yaml"
 kubectl get nodes -o wide
 kubectl get pods -A
 kubectl get applications -n argocd
+
+clusteraid cluster status --configs-directory "$DEMO_DIR"
 ```
+
+`cluster status` lists the nodes, the Argo CD apps (the ones that aren't
+synced and healthy yet come first), and the certificates with their expiry.
 
 The kubeconfig is under `kubeconfigs/management/` because the K3D cluster is
 both the management cluster and the workload cluster.
@@ -241,8 +252,8 @@ about Argo CD's self-signed certificate; continue past it.
 ### Reach the cluster from your LAN
 
 By default the cluster's API listens on `127.0.0.1`, so only this machine
-reaches it. To use it from other machines on your LAN, answer **This machine
-and others on the LAN** and give the address they reach this machine on. The
+reaches it. To use it from other machines on your LAN, answer "This machine
+and others on the LAN" and give the address they reach this machine on. The
 prompt fills in this machine's IP. That writes:
 
 ```yaml
@@ -281,13 +292,20 @@ clones under `workspace/` until you remove it. The branch and files the
 bootstrap pushed to your config repository stay there too; delete the
 repository, or the `k8s/<cluster>` directory in it, when you are done.
 
-The two deploy keys also stay. Delete them under **Settings** → **Deploy
-keys**, and remove the files:
+The two deploy keys also stay. Delete them under
+**Settings > Deploy keys**, and remove the files:
 
 ```sh
 rm ~/.ssh/kubeaid-demo-argocd ~/.ssh/kubeaid-demo-argocd.pub \
   ~/.ssh/kubeaid-demo-push ~/.ssh/kubeaid-demo-push.pub
 ```
+
+## Next steps
+
+- For a cluster you keep on a Linux machine, follow the
+  [local k0s guide](local-k0s.md).
+- For a cluster in a cloud or on your own servers, pick a guide from the
+  [setup overview](README.md#guides).
 
 ## If something goes wrong
 
@@ -298,7 +316,7 @@ rm ~/.ssh/kubeaid-demo-argocd ~/.ssh/kubeaid-demo-argocd.pub \
 | `ArgoCD's deploy key can't read …` | The `argocd` key isn't on the repository. See [3. Add the deploy keys](#3-add-the-deploy-keys) |
 | `clusteraid can't push to …` | The `push` key isn't on the repository, or has **Allow write access** off. GitHub can't change that on an existing key: delete it and add it again with the box ticked |
 | `this clusteraid runs Kubernetes … on Local` | The minor version in `cluster.k8sVersion` isn't built into this clusteraid. Set it to one of the listed versions, or update clusteraid. See [Which K3s image the cluster runs](#which-k3s-image-the-cluster-runs) |
-| `✗ Commit … isn't on "<branch>" yet` after you merged | The pull request was merged with **Squash and merge** or **Rebase and merge**, so the CLI's commit never reaches the default branch. Merge with **Create a merge commit** |
+| `✗ Commit … isn't on "<branch>" yet` after you merged | After a squash or rebase merge, someone changed the same files on the default branch, so the CLI can't tell its change is there. Press Ctrl+C and run bootstrap again |
 | `ssh: unable to authenticate` while cloning or pushing | GitHub doesn't accept the push key. See [Git and SSH keys](git-ssh-keys.md) |
 
 More recovery paths are in [Troubleshooting](troubleshooting.md).

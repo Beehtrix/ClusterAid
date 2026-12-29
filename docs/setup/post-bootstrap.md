@@ -1,122 +1,139 @@
-# Post-bootstrap operator guide — VPN cluster
+# After bootstrap: VPN cluster
 
-> When `clusteraid cluster bootstrap` finishes for a managed-Keycloak VPN cluster,
-> it prints a "Bootstrap complete — next steps" panel with the URLs and
-> the Keycloak admin password. This doc is the longer-form companion:
-> what you actually do next as an operator to start onboarding users.
->
-> Architecture-level companion: [keycloak-bootstrap.md](../architecture/keycloak-bootstrap.md),
-> [netbird-vpn-architecture.md](../architecture/netbird-vpn-architecture.md).
+When `clusteraid cluster bootstrap` finishes for a VPN cluster with a managed
+Keycloak, it prints a "Bootstrap complete" box with the Keycloak and NetBird
+URLs, then the next steps with the Keycloak admin password. This guide covers
+what you do next to let people onto the cluster.
 
-## What clusteraid left behind
+For how the pieces fit together, see
+[Keycloak bootstrap](../architecture/keycloak-bootstrap.md) and the
+[NetBird VPN architecture](../architecture/netbird-vpn-architecture.md).
 
-By the time bootstrap returns, the cluster has:
+## What bootstrap set up
 
-| Component | Where | Who manages it |
+| Component | Where | Managed by |
 |---|---|---|
-| Keycloak admin console | `https://keycloak.<vpn-dns>/auth/admin/` | you (this doc) |
-| NetBird dashboard | `https://netbird.<vpn-dns>/` | you (this doc) |
-| Realm `<derived>` (e.g. `acme` for `acme.com`) | Keycloak | clusteraid created it |
-| OIDC client `netbird-client` (public, device flow + PKCE) | Keycloak realm | clusteraid |
-| OIDC client `netbird-backend` (confidential, service account) | Keycloak realm | clusteraid |
-| OIDC client `kubernetes-<cluster>` (public, PKCE — legacy kubelogin client, no longer used for cluster access) | Keycloak realm | clusteraid |
-| Client scope `api` (audience mapper → `netbird-client`) | Keycloak realm | clusteraid |
-| Client scope `groups` (Group Membership mapper → `groups` claim) | Keycloak realm | clusteraid |
-| kube-apiserver public LB | HCloud | **disabled** at finalize — reach the API through the NetBird mesh (clusterProxy) |
-| Traefik ingress LB | HCloud | public — that's how operators reach the Keycloak / NetBird UIs |
+| Keycloak admin console | `https://keycloak.<vpn-dns>/auth/admin/` | You |
+| NetBird dashboard | `https://netbird.<vpn-dns>/` | You |
+| The cluster's realm, for example `acme` for `keycloak.vpn.acme.com` (set `cluster.keycloak.realm` to choose another) | Keycloak | clusteraid |
+| OIDC client `netbird-client` (public, device flow and PKCE) | The realm | clusteraid |
+| OIDC client `netbird-backend` (confidential, service account) | The realm | clusteraid |
+| OIDC client `kubernetes-<cluster>` (public, PKCE). A leftover from kubelogin, no longer used for cluster access | The realm | clusteraid |
+| Client scope `api` (audience mapper to `netbird-client`) | The realm | clusteraid |
+| Client scope `groups` (group membership mapper to the `groups` claim) | The realm | clusteraid |
+| Public interface of the kube-apiserver load balancer | HCloud | Turned off at the end of bootstrap, once the NetBird API key is set. Reach the API through the NetBird mesh. A single-node cluster has no such load balancer |
+| Traefik ingress load balancer | HCloud | Public. This is how you reach the Keycloak and NetBird pages |
 
-Nothing else is gated by the public kube-apiserver anymore, so once
-you've finished step 1 below you can close your laptop and forget the
-kubectl context.
+Nothing else needs the public kube-apiserver any more, so once step 4 works
+you can drop the kubectl context bootstrap used.
 
-## Step 1 — Sign in to Keycloak admin and create the first user
+## Before the panel: the NetBird API key
 
-Open the **Console** URL from the bootstrap panel and sign in with `admin`
-+ the password the panel printed. (If you missed it: ssh through the NAT
-gateway and run `kubectl get secret -n keycloakx keycloak-admin -o jsonpath='{.data.KEYCLOAK_PASSWORD}' | base64 -d`.)
+The netbird-operator on the cluster needs a NetBird API token to start. On a
+new VPN cluster there's none yet, so before the panel bootstrap prints "Create
+your Keycloak login first" and "NetBird operator API key required", with the
+steps:
+
+1. Create a Keycloak user, as in [step 1](#1-sign-in-to-keycloak-and-create-the-first-user).
+   The NetBird dashboard signs you in through Keycloak.
+2. In the NetBird dashboard, go to **Team > Service Users**, and create a
+   service user with the **Admin** role.
+3. In its row, open **Tokens** and generate a token. It's shown only once.
+4. With a mesh domain set, go to **Networks > DNS zones**, and create a zone
+   for it.
+
+Then pick one of:
+
+- Paste the token now. clusteraid creates the `netbird/netbird-mgmt-api-key`
+  Secret and goes on. That Secret doesn't survive a rebuilt cluster: also put
+  the token in `secrets.yaml` as `netbird.apiKey`.
+- Wait here while you create the Secret yourself, through `secrets.yaml` or
+  kubectl. Bootstrap checks every 10 seconds, for up to 30 minutes.
+- Skip. The control plane load balancer's public interface stays on. Set the
+  token later and run bootstrap again to turn it off.
+
+## 1. Sign in to Keycloak and create the first user
+
+Open the Keycloak URL from the bootstrap panel and sign in as `admin` with the
+password the panel printed. If you missed it, SSH to a control plane node
+through the NAT gateway (see [Break-glass](#break-glass-reaching-the-cluster-when-netbird-is-down))
+and run:
+
+```sh
+sudo kubectl --kubeconfig /etc/kubernetes/admin.conf get secret -n keycloakx keycloak-admin \
+  -o jsonpath='{.data.KEYCLOAK_PASSWORD}' | base64 -d
+```
 
 Then:
 
-1. Top-left realm dropdown → switch from `master` to your cluster's realm
-   (the derived one, e.g. `acme`). **Every step below assumes you're
-   in this realm, not `master`.**
-2. **Users** → **Add user**.
-   - Username, email, first/last name as usual.
-   - **Email verified: On** (otherwise the user is stuck on a "verify
-     your email" page that won't work without an SMTP server).
-   - **Save**.
-3. **Credentials** tab → **Set password**. Untick *Temporary* unless you
-   want to force a password change on first login.
+1. In the realm list at the top left, switch from `master` to the cluster's
+   realm. Every step below happens in that realm, not in `master`.
+2. Go to **Users > Add user**. Fill in the username, email and name, set
+   **Email verified** to **On** (without an SMTP server the user would be stuck on a
+   "verify your email" page), and save.
+3. On the **Credentials** tab, set a password. Untick **Temporary** unless the user
+   should change it on first login.
 
-Repeat for each operator who needs access.
+Repeat for each person who needs access.
 
-> **Federation alternatives** — manual user-by-user creation is fine for
-> a tiny team. For anything bigger, federate the realm to your existing
-> identity source instead:
->
-> - **Identity-provider federation**: Realm → Identity providers →
->   add Google / Microsoft Entra / GitHub / generic OIDC / SAML. Users
->   sign in with their upstream IdP; Keycloak auto-creates a local
->   shadow account on first login.
-> - **LDAP / AD user federation**: Realm → User federation → Add LDAP.
->   Keycloak proxies the existing directory; "Add user" stays in your
->   AD.
-> - **Self-registration**: Realm settings → Login → User registration:
->   On. Adds a "Register" link to the login page. Combine with the
->   *Email verified* requirement and the JWT allow-groups gate below
->   so random signups can't auto-join the mesh.
->
-> clusteraid stays out of this on purpose — every customer's identity
-> story is different.
+Creating users one by one is fine for a small team. For a bigger one, connect
+the realm to the identity source you already have:
 
-## Step 2 — (Optional) Set up groups for access control
+- Identity provider: in the realm, go to **Identity providers** and add Google,
+  Microsoft Entra, GitHub, or any OIDC or SAML provider. Users sign in there,
+  and Keycloak creates a local account on their first login.
+- LDAP or Active Directory: in the realm, go to **User federation > Add LDAP**.
+  Keycloak reads the existing directory, and you add users there.
+- Self-registration: go to **Realm settings > Login** and turn on
+  **User registration**. The login page gets a **Register** link. Combine it
+  with the **Email verified** requirement and NetBird's **JWT allow groups** from
+  step 2, so strangers can't join the mesh.
 
-Skip this if you have one or two users and want everyone to have
-everything. Come back to it the moment you need "this person can join
-the mesh but isn't a cluster admin".
+clusteraid doesn't set any of these up, because every organisation's identity
+setup is different.
 
-Keycloak groups gate **who can join the NetBird mesh**: the `groups`
-client scope clusteraid wired up puts a `groups` claim on every token,
-and NetBird Mgmt admits only tokens carrying an allowed group.
+## 2. Set up groups (optional)
 
-The **kube-apiserver reads no groups claim — it runs no OIDC.** kubectl
-reaches it over the mesh through the netbird-operator **clusterProxy**,
-which authenticates you by your NetBird identity and impersonates your
-**NetBird** groups into Kubernetes RBAC (Step 4). A group still drives
-kube-API access, but the one that matters there is the NetBird group
-mapped in `cluster.netbird.clusterProxy.rbac` — not a Keycloak token the
-apiserver validates. (NetBird can sync its groups from the Keycloak
-`groups` claim, so the same names flow through.)
+Skip this with one or two users who should all have full access. Come back
+when you need someone who can join the mesh but isn't a cluster admin.
 
-1. Realm sidebar → **Groups** → **Create group**.
-2. Pick a name. Suggestions:
-   - `mesh-users` — allowed to join the NetBird mesh.
-   - `cluster-admins` — mapped (via NetBird → clusterProxy) to kube `cluster-admin`.
-   - `cluster-viewers` — mapped to read-only kube access.
-3. **Users** → pick a user → **Groups** tab → **Join Group** → select the
-   group.
+Keycloak groups decide who can join the NetBird mesh. The `groups` client
+scope puts a `groups` claim on every token, and NetBird Management admits only
+tokens that carry an allowed group.
 
-To use these groups:
+The kube-apiserver doesn't read that claim, because it runs no OIDC. kubectl
+reaches it over the mesh through the netbird-operator's clusterProxy, which
+knows you by your NetBird identity and impersonates your NetBird groups into
+Kubernetes RBAC (step 4). So for kube API access, the group that counts is the
+NetBird group mapped in `cluster.netbird.clusterProxy.rbac`. NetBird can sync
+its groups from the Keycloak `groups` claim, so the names can be the same.
 
-**For NetBird mesh access**, in the NetBird Dashboard at
-`https://netbird.<vpn-dns>/`:
+1. In the realm, go to **Groups > Create group**.
+2. Pick names, for example:
+   - `mesh-users`: allowed to join the NetBird mesh
+   - `cluster-admins`: mapped through NetBird and the clusterProxy to
+     Kubernetes `cluster-admin`
+   - `cluster-viewers`: mapped to read-only access
+3. Go to **Users**, pick a user, open the **Groups** tab, choose **Join Group** and
+   select the group.
 
-1. Settings → Groups → **Enable JWT group sync**.
+For mesh access, in the NetBird dashboard at `https://netbird.<vpn-dns>/`:
+
+1. Go to **Settings > Groups**, and turn on **JWT group sync**.
 2. Set **JWT claim** to `groups`.
-3. Set **JWT allow groups** to the names of the Keycloak groups you
-   want to admit (e.g. `mesh-users`). NetBird Mgmt will only accept
-   tokens whose `groups` claim intersects that list — anyone else's
-   `netbird up` is rejected by the management API.
+3. Set **JWT allow groups** to the Keycloak groups you want to admit, such as
+   `mesh-users`. NetBird Management then rejects `netbird up` for anyone whose
+   `groups` claim has none of them.
 
-**For kube-API access**, the apiserver sees you as the **NetBird group**
-the clusterProxy impersonates (Step 4). Map that group to a ClusterRole
-in `cluster.netbird.clusterProxy.rbac` in `general.yaml` — the
-netbird-operator renders the matching binding:
+For kube API access, turn on the clusterProxy and map the NetBird groups to
+ClusterRoles in `general.yaml`. `config generate` doesn't write this block.
+The netbird-operator renders the bindings:
 
 ```yaml
 cluster:
   netbird:
     clusterProxy:
+      enabled: true
       rbac:
         - group: cluster-admins
           clusterRole: cluster-admin
@@ -124,293 +141,259 @@ cluster:
           clusterRole: view
 ```
 
-(You can also hand-write a `ClusterRoleBinding` whose `subject.kind: Group`
-name equals the impersonated NetBird group and manage it through
-kubeaid-config — the group is the one the clusterProxy sets, not a
-Keycloak JWT claim.)
+Run `clusteraid cluster bootstrap` again to render it into kubeaid-config.
+You can also write a `ClusterRoleBinding` with a `Group` subject named after
+the NetBird group yourself, and keep it in kubeaid-config.
 
-## Step 3 — Join the NetBird mesh
+## 3. Join the NetBird mesh
 
 On every machine that should be on the mesh:
 
-1. Install the NetBird client: <https://docs.netbird.io/how-to/installation>.
+1. Install the [NetBird client](https://docs.netbird.io/how-to/installation).
 2. Run:
-   ```
+
+   ```sh
    netbird up --management-url https://netbird.<vpn-dns>
    ```
-3. NetBird CLI opens a browser (OAuth 2.0 Device Authorization Grant,
-   RFC 8628). Sign in as the Keycloak user from Step 1.
-4. Once authenticated, the CLI hands the access token to NetBird Mgmt,
-   which:
-   - validates the JWT (signature, audience = `netbird-client`,
-     expiry);
-   - looks up the user in its own postgres by the JWT `sub` claim;
-   - on first login: creates a NetBird-side user record (Keycloak is
-     not modified — direction is read-only `NetBird → Keycloak`);
-   - on subsequent logins: reuses the existing record;
-   - if JWT allow-groups is configured (Step 2): rejects the token
-     when the `groups` claim doesn't intersect the allow list.
-5. The peer is now on the mesh. `netbird status` from another peer
-   should see it.
 
-### Headless / server peers
+3. The NetBird client opens a browser for the OAuth 2.0 device flow
+   (RFC 8628). Sign in as the Keycloak user from step 1.
+4. NetBird Management checks the token (signature, audience
+   `netbird-client`, expiry), finds or creates the NetBird user for its `sub`
+   claim, and, if you set **JWT allow groups** in step 2, rejects a token without
+   an allowed group. It never changes anything in Keycloak.
+5. The machine is on the mesh. `netbird status` on another peer shows it.
 
-The same `netbird up` works on a server with no browser:
+### Servers without a browser
 
-- The CLI prints a URL + user code; you open the URL anywhere with a
-  browser, sign in, paste the code, and the server-side CLI completes
-  the flow.
-- For fully automated joins (CI, image bake-time), generate a **Setup
-  Key** in the NetBird Dashboard (Settings → Setup Keys → New Setup Key)
-  and pass it via `netbird up --setup-key <key>`. Setup keys bypass
-  OIDC entirely — they're how unattended peers join.
+`netbird up` works the same on a server: it prints a URL and a code, you open
+the URL on any machine with a browser, sign in and enter the code.
 
-## Step 4 — Get kubectl working from the mesh
+For unattended joins (CI, baked images), create a setup key in the NetBird
+dashboard (**Settings > Setup Keys > New Setup Key**) and run
+`netbird up --setup-key <key>`. Setup keys skip OIDC entirely.
 
-The kube-apiserver's public IP is disabled by now (see the table at the
-top), and it runs no OIDC — kubectl reaches it **over the NetBird mesh
-through the netbird-operator clusterProxy**, a mesh peer that proxies to
-the in-cluster apiserver and impersonates your NetBird identity.
+## 4. Use kubectl over the mesh
 
-1. Make sure your laptop is on the NetBird mesh (Step 3).
-2. Write the kubeconfig with NetBird's own CLI:
+The kube-apiserver's public interface is off by now, and it runs no OIDC.
+kubectl reaches it over the NetBird mesh through the netbird-operator's
+clusterProxy, a mesh peer that forwards to the API server and impersonates
+your NetBird identity.
+
+1. Turn on the clusterProxy in `general.yaml` (step 2).
+2. Join the mesh (step 3).
+3. Write the kubeconfig with the NetBird CLI:
 
    ```sh
    netbird kubernetes write-kubeconfig <cluster-name>
    ```
 
-   Its server points at the clusterProxy peer's mesh address — there is no
-   kubelogin, no browser, no OIDC token. Your **mesh membership is the
-   credential**; the clusterProxy impersonates your NetBird groups into
-   Kubernetes RBAC (mapped in Step 2 via `cluster.netbird.clusterProxy.rbac`).
+Its server is the clusterProxy's mesh address. There's no kubelogin, browser
+or OIDC token involved: being on the mesh is the credential, and the
+clusterProxy maps your NetBird groups to RBAC as set up in step 2.
 
-## What's safe to forget
+## What you can put away
 
-- The Keycloak admin password — store it in your password manager and
-  don't paste it back into shell history. Day-to-day work uses your
-  own user account from Step 1, not `admin`.
-- Setup keys — single-use unless you tick *Reusable*; expire by
-  default after seven days. Generate per machine, not per team.
-- The disabled control-plane LB public interface — clusteraid will
-  re-disable it on every subsequent bootstrap re-run, so it's safe to
-  re-enable manually for an emergency break-glass session (just remember
-  the next re-run will turn it back off).
+- The Keycloak admin password. Keep it in a password manager, out of your
+  shell history. Day-to-day work uses your own user from step 1.
+- Setup keys. They're single-use unless you tick **Reusable**, and expire after
+  seven days by default. Make one per machine, not one per team.
+- The control plane load balancer's public interface. Every bootstrap re-run
+  turns it off again, so you can turn it on for an emergency and the next run
+  closes it.
 
 ## Break-glass: reaching the cluster when NetBird is down
 
-> **TL;DR** Every cluster VM is reachable from the NAT gateway over
-> SSH, on the same key you used to provision it. `laptop → NAT GW →
-> any private host` is the universal recovery path. It works whether
-> or not k8s, NetBird, or Keycloak is healthy — you only need the NAT
-> GW VM and the HCloud private network alive.
+A single-node cluster has no NAT gateway and no control plane load balancer. Its
+API server stays on the node's public IP, so your normal kubeconfig keeps
+working and you can SSH straight to that IP: leave out the `-J root@$NATGW`
+below, and skip path 3.
 
-Day-to-day, `kubectl` goes through the NetBird mesh. When the mesh
-breaks (NetBird Mgmt crashloop, Keycloak DB outage, expired token,
-…), you fall back to one of three paths below — pick by how badly
-broken things are.
+On other VPN clusters, every server is reachable over SSH from the NAT gateway,
+with the key you provisioned it with. That path works whether or not Kubernetes, NetBird or
+Keycloak is healthy; it only needs the NAT gateway and the HCloud private
+network.
 
-### Before you start: collect these values
+Day to day, kubectl goes through the mesh. When the mesh breaks (NetBird
+Management crashing, the Keycloak database down, an expired token), use one of
+the three paths below, depending on how bad things are.
+
+### Values you need
 
 | Value | Where to find it |
 |---|---|
-| `<nat-gw-ip>` | `hcloud server list \| grep nat-g` — the public IPv4 |
-| `<cp-private-ip>` | `kubectl get node -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}'` or `hcloud server list \| grep control-plane` |
-| `<cp-lb-id>` | `hcloud load-balancer list \| grep <cluster-name>` — first column |
-| Your SSH key | The one in `general.yaml` `cloud.hetzner.sshKeyPair.privateKeyFilePath` |
+| `<nat-gw-ip>` | `hcloud server list \| grep nat-g`, the public IPv4 |
+| `<cp-private-ip>` | `hcloud server list \| grep control-plane`, or `kubectl get node -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}'` |
+| `<cp-lb-id>` | `hcloud load-balancer list \| grep <cluster-name>`, the first column |
+| Your SSH key | `cloud.hetzner.sshKeyPair.privateKeyFilePath` in `general.yaml` |
 
-Set them as env vars once so the commands below copy-paste cleanly:
+Set them once so the commands below paste as they are:
 
 ```sh
-export NATGW=49.13.139.134                 # <-- yours
-export CP=10.0.0.4                         # <-- yours
-export CPLB=6329157                        # <-- yours
-export HCLOUD_TOKEN=...                    # token with read+write on LBs
+export NATGW=<nat-gw-ip>
+export CP=<cp-private-ip>
+export CPLB=<cp-lb-id>
+export HCLOUD_TOKEN=<token>     # needs read and write on load balancers
 ```
 
-### Path 1 — SSH straight to the control plane (fastest)
+### Path 1: SSH to the control plane
 
-Use when you need to run a single `kubectl` command or look at logs
-on the node.
+The quickest way to run one kubectl command or read logs on the node:
 
 ```sh
 ssh -J root@$NATGW root@$CP
-# you're now on the CP node:
+# on the control plane node:
 sudo kubectl --kubeconfig /etc/kubernetes/admin.conf get nodes
 sudo kubectl --kubeconfig /etc/kubernetes/admin.conf -n netbird logs deploy/netbird-management
 ```
 
-The `/etc/kubernetes/admin.conf` client cert is cluster-admin and has
-no OIDC / Keycloak / NetBird dependency — works even when SSO is
-completely broken.
+The client certificate in `/etc/kubernetes/admin.conf` is cluster-admin and
+doesn't depend on OIDC, Keycloak or NetBird.
 
-For repeated use add this to `~/.ssh/config`:
+For repeated use, add this to `~/.ssh/config`:
 
 ```
 Host vpn-natgw
-  HostName     49.13.139.134
+  HostName     <nat-gw-ip>
   User         root
-  IdentityFile ~/.ssh/id_ed25519
+  IdentityFile <your SSH key>
 
 Host vpn-*
   ProxyJump    vpn-natgw
   User         root
-  IdentityFile ~/.ssh/id_ed25519
+  IdentityFile <your SSH key>
 ```
 
-then `ssh vpn-cp` (where `vpn-cp` resolves to `10.0.0.4` via your
-hostname map or `/etc/hosts`).
+Then `ssh vpn-cp` works once `vpn-cp` resolves to the control plane's private
+IP, for example through `/etc/hosts`.
 
-### Path 2 — `kubectl` from your laptop via SSH tunnel
+### Path 2: kubectl from your laptop through an SSH tunnel
 
-Use when you want full kubectl ergonomics (autocomplete, k9s, your
-local plugins) without re-enabling the public LB.
+For full kubectl on your laptop (completion, k9s, plugins) without opening the
+public load balancer.
 
-The trick: kubeadm's apiserver TLS cert always includes `kubernetes`
-in its SAN list, so we point the kubeconfig at `https://kubernetes:<port>`,
-map that hostname to `127.0.0.1` in `/etc/hosts`, and tunnel the port
-to the apiserver. TLS verifies cleanly.
+The API server's certificate always includes `kubernetes` in its SANs. Point
+the kubeconfig at `https://kubernetes:<port>`, map that name to `127.0.0.1`,
+and tunnel the port to the API server; TLS then verifies.
 
-**Step 1.** One-time: add the hostname mapping. Pick any local port
-that's free on your laptop — `63422` here, but anything outside the
-ephemeral range works:
+1. Map the name, once, and pick a free local port:
 
-```sh
-echo '127.0.0.1 kubernetes' | sudo tee -a /etc/hosts
-export LOCAL_PORT=63422
-```
+   ```sh
+   echo '127.0.0.1 kubernetes' | sudo tee -a /etc/hosts
+   export LOCAL_PORT=63422
+   ```
 
-**Step 2.** Copy the admin kubeconfig off the CP node — once:
+2. Copy the admin kubeconfig off the control plane node, once:
 
-```sh
-scp -J root@$NATGW root@$CP:/etc/kubernetes/admin.conf ~/.kube/netbird-admin.conf
-```
+   ```sh
+   scp -J root@$NATGW root@$CP:/etc/kubernetes/admin.conf ~/.kube/netbird-admin.conf
+   ```
 
-**Step 3.** Rewrite the server URL to `https://kubernetes:$LOCAL_PORT`.
-The original file has `server: https://10.0.0.3:6443` (or the public
-LB IP) — swap it out:
+3. Point it at the tunnel:
 
-```sh
-sed -i "s|server: https://.*:6443|server: https://kubernetes:$LOCAL_PORT|" \
-  ~/.kube/netbird-admin.conf
-```
+   ```sh
+   sed -i.bak "s|server: https://.*:6443|server: https://kubernetes:$LOCAL_PORT|" \
+     ~/.kube/netbird-admin.conf
+   ```
 
-**Step 4.** Open a backgrounded SSH tunnel. `-f` backgrounds after
-auth, `-N` skips opening a shell — the tunnel stays up until you kill
-the ssh PID.
+4. Open the tunnel in the background (`-f` backgrounds after login, `-N` opens
+   no shell):
 
-```sh
-ssh -fN -L $LOCAL_PORT:127.0.0.1:6443 -J root@$NATGW root@$CP
-```
+   ```sh
+   ssh -fN -L $LOCAL_PORT:127.0.0.1:6443 -J root@$NATGW root@$CP
+   ```
 
-**Step 5.** `kubectl` just works:
+5. Use kubectl:
 
-```sh
-export KUBECONFIG=~/.kube/netbird-admin.conf
-kubectl get nodes
-kubectl -n netbird logs deploy/netbird-management
-```
+   ```sh
+   export KUBECONFIG=~/.kube/netbird-admin.conf
+   kubectl get nodes
+   kubectl -n netbird logs deploy/netbird-management
+   ```
 
-Or alias it so you don't have to set `KUBECONFIG` every shell:
-
-```sh
-alias knb='kubectl --kubeconfig ~/.kube/netbird-admin.conf'
-knb get nodes
-```
-
-**To stop the tunnel:**
+Stop the tunnel with:
 
 ```sh
 pkill -f "ssh -fN -L $LOCAL_PORT"
 ```
 
-### Path 3 — re-enable the public LB interface (cluster on fire)
+### Path 3: turn the load balancer's public interface back on
 
-Use when both other paths are too slow and you want the kube-apiserver
-on the open internet for a few minutes. Reverses clusteraid's
-`DisableControlPlaneLBPublicInterface`.
+When the other paths are too slow and you need the API on the internet for a
+few minutes. This undoes what bootstrap did at the end:
 
 ```sh
 hcloud load-balancer enable-public-interface $CPLB
-# ...incident work — your normal kubeconfig works again...
+# incident work: your normal kubeconfig works again
 hcloud load-balancer disable-public-interface $CPLB
 ```
 
-> **Don't forget the second command.** If you leave the public
-> interface enabled, the cluster's API is on the open internet until
-> the next `clusteraid cluster bootstrap` re-run disables it again.
+Run the second command when you're done. Until then, or until the next
+`clusteraid cluster bootstrap` turns it off, the API is open to the internet.
 
-### Multi-node and partial failures
+### Partial failures
 
-Same shape scales: every HCloud server in the private network is
-reachable from the NAT GW with the same key. Worker died, etcd
-corrupted, kubelet wedged on a single node, network split — none of
-that affects the SSH path.
+Every server on the private network is reachable from the NAT gateway with the
+same key, whatever else has failed.
 
-For specific failure modes:
+- One worker dead, control plane fine: SSH to the control plane and use
+  `admin.conf` to `kubectl drain` and `kubectl delete node` it. Cluster API
+  creates a replacement.
+- A control plane node dead, with an HA control plane: SSH to a surviving
+  control plane node and use its `admin.conf`. When etcd has lost its quorum, see
+  [Recover the control plane](../operations/recover-control-plane.md).
+- The whole cluster gone, kubeaid-config intact: remove the old
+  `~/.config/clusteraid/<cluster>/kubeconfigs/main.yaml`, then run
+  `clusteraid cluster bootstrap` again with the same `general.yaml`. It builds
+  the cluster again from the existing kubeaid-config, and reuses the HCloud
+  load balancer and network if they still exist. The Keycloak and NetBird databases start
+  empty. If you set up backups in `config generate`, use
+  [`clusteraid cluster recover`](../operations/rebuild-a-cluster.md) instead: it
+  restores the sealed-secrets keys and both databases from the buckets.
 
-- **Single worker node dead, control plane fine**: SSH-jump to the
-  CP node, run `kubectl drain` / `kubectl delete node` as usual via
-  `admin.conf`. CAPI / cluster-autoscaler will reconcile a
-  replacement.
-- **Control plane node dead, HA enabled**: SSH-jump to a surviving
-  CP node and use its `admin.conf`. Treat etcd member loss with the
-  usual [etcd disaster recovery procedure](https://etcd.io/docs/latest/op-guide/recovery/).
-- **Whole cluster gone, kubeaid-config still intact**: re-run
-  `clusteraid cluster bootstrap` against the same `general.yaml` — CAPI's
-  pivot + the rest of the bootstrap flow rebuilds the cluster against
-  the existing kubeaid-config repo. The HCloud LB and network are
-  reused if they still exist, recreated otherwise.
+### Keep these outside the cluster
 
-### What to keep handy
+Store these where your team keeps recovery material, such as a password
+manager:
 
-The break-glass path needs three artifacts that you should have
-stored *outside* the cluster (a password manager, an offline copy,
-a separate secrets store — wherever your team keeps DR material):
+1. The SSH private key for the HCloud servers.
+2. A copy of `/etc/kubernetes/admin.conf` from a control plane node, with the
+   cluster CA. Copy it again after a control plane roll.
+3. The Keycloak admin password, for when Keycloak itself is what's broken.
 
-1. The SSH private key clusteraid rendered for HCloud server access.
-2. A copy of `/etc/kubernetes/admin.conf` from a healthy CP node,
-   plus the cluster CA bundle. Refresh after any control-plane roll
-   (the cert SANs change).
-3. The Keycloak admin password — only relevant if Keycloak itself is
-   the thing that's down, but easiest to keep alongside the others.
-
-Without these, the break-glass path still works (you can re-derive
-admin.conf via `kubeadm` on the node), it's just slower.
+Without them the break-glass paths still work (`kubeadm` on the node can
+create a new `admin.conf`), just more slowly.
 
 ## Troubleshooting
 
-### `netbird up` fails: "invalid JWT token audience field"
+### `netbird up` fails with "invalid JWT token audience field"
 
-The api scope's audience mapper is set to the netbird-mgmt URL
-instead of the `netbird-client` client ID. Fixed in clusteraid; on a
-cluster bootstrapped before the fix, retro-fit manually:
+The `api` scope's audience mapper points at the NetBird Management URL instead
+of the `netbird-client` client ID. Current clusteraid sets it correctly. On a
+cluster bootstrapped before that fix, change it by hand: in Keycloak, open the
+realm, then **Client scopes** > `api` > **Mappers** >
+**Audience for NetBird Management API**. Set **Included Client Audience** to
+`netbird-client`, clear **Included Custom Audience**, and save.
 
-Keycloak admin → realm → Client scopes → `api` → Mappers →
-"Audience for NetBird Management API" → set **Included Client Audience**
-to `netbird-client`, clear **Included Custom Audience** if anything's
-there → Save.
+### `netbird up` fails with "Device Authorization Grant. The flow is disabled"
 
-### `netbird up` fails: "Device Authorization Grant. The flow is disabled"
+`netbird-client` doesn't have the device flow turned on. Current clusteraid
+turns it on. On an older cluster: in Keycloak, open the realm, then
+**Clients** > `netbird-client` > **Capability config**, tick
+**OAuth 2.0 Device Authorization Grant** and save.
 
-The OAuth 2.0 Device Authorization Grant attribute isn't set on
-`netbird-client`. Fixed in clusteraid; on an older cluster:
+### kubectl says "Forbidden"
 
-Keycloak admin → realm → Clients → `netbird-client` → Capability
-config tab → tick **OAuth 2.0 Device Authorization Grant** → Save.
+Your NetBird group has no RBAC binding: the `clusterProxy.rbac` mapping from
+step 2 is missing, or your group isn't in it. From a working admin context,
+check what the group can do:
 
-### `kubectl` fails: "Unauthorized"
-
-Your NetBird identity has no RBAC binding. Either you skipped Step 2's
-`clusterProxy.rbac` mapping, or your NetBird group isn't bound to a
-ClusterRole. Check from a working admin context using the impersonated
-group (there is no `oidc:` identity — the apiserver runs no OIDC):
-
-```
-kubectl auth can-i --list --as-group=<your-netbird-group>
+```sh
+kubectl auth can-i --list --as=test --as-group=<your-netbird-group>
 ```
 
-### `netbird up` succeeds but the peer doesn't see other peers
+### `netbird up` works, but the peer can't see other peers
 
-NetBird's per-peer ACLs / network segmentation are stricter than just
-"joined the mesh". Check NetBird Dashboard → Access Control Policies
-and Network Routes.
+Being on the mesh isn't enough: NetBird's access control policies decide which
+peers can reach which. Check **Access Control > Policies** and **Network Routes** in the
+NetBird dashboard.
