@@ -217,7 +217,8 @@ func TestFindExistingHelmRelease(t *testing.T) {
 				installer: &fakeInstallRunner{},
 			}
 
-			got := findExistingHelmRelease(context.Background(), factory, tc.args)
+			got, err := findExistingHelmRelease(context.Background(), factory, tc.args)
+			require.NoError(t, err)
 
 			if tc.wantNil {
 				assert.Nil(t, got)
@@ -230,6 +231,16 @@ func TestFindExistingHelmRelease(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A cluster that never answers doesn't keep it asking past ctx's deadline.
+func TestFindExistingHelmReleaseStopsWithCtx(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	lister := &fakeListRunner{responses: []fakeListResponse{{err: errors.New("connection refused")}}}
+
+	_, err := findExistingHelmRelease(ctx, &fakeHelmFactory{lister: lister}, &HelmInstallArgs{ReleaseName: "cilium", Namespace: "cilium"})
+	require.ErrorContains(t, err, "connection refused")
 }
 
 func TestHelmInstallWithFactory(t *testing.T) {

@@ -154,7 +154,10 @@ func helmInstallWithFactory(ctx context.Context, factory HelmActionFactory, args
 		slog.String("release-name", args.ReleaseName),
 	})
 
-	existingHelmRelease := findExistingHelmRelease(ctx, factory, args)
+	existingHelmRelease, err := findExistingHelmRelease(ctx, factory, args)
+	if err != nil {
+		return err
+	}
 
 	// CASE : Helm chart is already deployed. So we don't need to do anything.
 	if (existingHelmRelease != nil) && (existingHelmRelease.Info.Status == release.StatusDeployed) {
@@ -225,7 +228,10 @@ func helmUpgradeWithFactory(ctx context.Context, factory HelmActionFactory, args
 		slog.String("release-name", args.ReleaseName),
 	})
 
-	existingHelmRelease := findExistingHelmRelease(ctx, factory, args)
+	existingHelmRelease, err := findExistingHelmRelease(ctx, factory, args)
+	if err != nil {
+		return err
+	}
 	if existingHelmRelease == nil {
 		return fmt.Errorf(
 			"helm release %q not found; helmUpgradeWithFactory requires a pre-existing release (use helmInstallWithFactory for first-time install)",
@@ -353,8 +359,8 @@ func HelmRenderManifest(ctx context.Context, args *HelmRenderArgs) (string, erro
 }
 
 // findExistingHelmRelease looks whether a Helm release with the given name exists.
-// If yes, returns it.
-func findExistingHelmRelease(ctx context.Context, factory HelmActionFactory, args *HelmInstallArgs) *release.Release {
+// If yes, returns it. It asks until the cluster answers, or ctx is done.
+func findExistingHelmRelease(ctx context.Context, factory HelmActionFactory, args *HelmInstallArgs) (*release.Release, error) {
 	// We need to retry, since sometimes the list operation may error out saying :
 	//  tls: failed to verify certificate: x509: certificate signed by unknown authority
 	var (
@@ -372,13 +378,17 @@ func findExistingHelmRelease(ctx context.Context, factory HelmActionFactory, arg
 			"Failed searching for existing Helm release. Retrying after 10 seconds....",
 			logger.Error(err),
 		)
-		time.Sleep(helmListRetryDelay)
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("listing helm releases: %w", err)
+		case <-time.After(helmListRetryDelay):
+		}
 	}
 
 	for _, rel := range releases {
 		if (rel.Name == args.ReleaseName) && (rel.Namespace == args.Namespace) {
-			return rel
+			return rel, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
