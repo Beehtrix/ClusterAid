@@ -133,6 +133,12 @@ func applyLocalK0s(ctx context.Context, k0sVersion string) error {
 	if err := k0s.EnsureSudo(ctx); err != nil {
 		return err
 	}
+	// 'k0s reset' by hand leaves Cilium's. Before the config, whose CIDRs would avoid its addresses.
+	if newInstall {
+		if err := k0s.RemoveCilium(ctx); err != nil {
+			return err
+		}
+	}
 	raised, err := k0s.EnsureInotifyLimits(ctx)
 	if err != nil {
 		return err
@@ -324,7 +330,10 @@ func resetLocalK0s(ctx context.Context) error {
 	// The operator agreed already, so k0sctl doesn't ask again.
 	phase.Force = true
 	defer func() { phase.Force = false }()
-	return runK0sctl(ctx, "reset", action.Reset{Manager: manager, Stdout: os.Stdout}.Run)
+	if err := runK0sctl(ctx, "reset", action.Reset{Manager: manager, Stdout: os.Stdout}.Run); err != nil {
+		return err
+	}
+	return k0s.RemoveCilium(ctx)
 }
 
 // newK0sctlManager sets up a k0sctl phase manager the way 'k0sctl apply' does.
