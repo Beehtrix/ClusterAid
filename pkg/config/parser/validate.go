@@ -147,6 +147,7 @@ func validateConfigFields(
 		func() error { return validateClusterType(generalConfig.Cluster.Type, cloudProviderName) },
 		validateHCloudControlPlaneLoadBalancerEndpointNotIP,
 		func() error { return validateLANAddress(generalConfig.Cloud.Local) },
+		func() error { return validateLocalNetwork(generalConfig.Cloud.Local) },
 		func() error { return validateConfigStructTags(generalConfig, secretsConfig) },
 		func() error {
 			if err := validateKeycloakConfig(); err != nil {
@@ -867,6 +868,21 @@ func validateLANAddress(local *config.LocalConfig) error {
 	}
 	if err := validate.LANAddress(local.LANAddress); err != nil {
 		return fmt.Errorf("validating cloud.local.lanAddress: %w", err)
+	}
+	return nil
+}
+
+// Runs before the struct tags, which only say the oneof tag failed, not what it can be.
+func validateLocalNetwork(local *config.LocalConfig) error {
+	switch {
+	case local == nil || local.Network == "":
+		return nil
+	case local.Distribution != constants.LocalDistributionK0s:
+		return errors.New("cloud.local.network is for k0s only, K3D has its own network: remove it, " +
+			"or set cloud.local.distribution to k0s")
+	case local.Network != constants.LocalNetworkCilium && local.Network != constants.LocalNetworkKubeRouter:
+		return fmt.Errorf("cloud.local.network is %q: set it to %s or %s", local.Network,
+			constants.LocalNetworkCilium, constants.LocalNetworkKubeRouter)
 	}
 	return nil
 }

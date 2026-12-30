@@ -166,6 +166,10 @@ const (
 	LocalDistributionK3d = "k3d"
 	LocalDistributionK0s = "k0s"
 
+	// The network of a Local k0s cluster : Cilium, the default, or k0s's own kube-router.
+	LocalNetworkCilium     = "cilium"
+	LocalNetworkKubeRouter = "kube-router"
+
 	// CloudProviderLocalK0sLabel and CloudProviderLocalK0sDescription are the same for Local with
 	// k0s. general.yaml keeps CloudProviderLocal, with cloud.local.distribution: k0s.
 	CloudProviderLocalK0sLabel       = "local-k0s"

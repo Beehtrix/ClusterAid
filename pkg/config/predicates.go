@@ -49,6 +49,12 @@ func LocalK0sEnabled() bool {
 	return cloud.Local != nil && cloud.Local.Distribution == constants.LocalDistributionK0s
 }
 
+// LocalKubeRouterEnabled reports whether general.yaml picks k0s's own network for a Local k0s
+// cluster. Cilium is the default.
+func LocalKubeRouterEnabled() bool {
+	return LocalK0sEnabled() && ParsedGeneralConfig.Cloud.Local.Network == constants.LocalNetworkKubeRouter
+}
+
 // Returns whether we're using HCloud.
 func UsingHCloud() bool {
 	if ParsedGeneralConfig.Cloud.Hetzner == nil {
