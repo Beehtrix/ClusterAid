@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path"
@@ -218,6 +219,10 @@ func createOrUpdateNonSecretFiles(ctx context.Context,
 		)
 	}
 
+	if globals.CloudProviderName == constants.CloudProviderLocal && (!config.LocalK0sEnabled() || !localK0sUsesCilium()) {
+		assert.AssertErrNil(ctx, removeCiliumApp(clusterDir), "Failed removing the cilium ArgoCD App")
+	}
+
 	// Create a file from each template.
 	for _, embeddedTemplateName := range embeddedTemplateNames {
 		destinationFilePath := path.Join(
@@ -235,6 +240,19 @@ func createOrUpdateNonSecretFiles(ctx context.Context,
 	if !skipMonitoringSetup {
 		buildKubePrometheus(ctx, clusterDir, templateValues)
 	}
+}
+
+// removeCiliumApp removes the cilium ArgoCD App from a Local cluster with another network : K3s's, or
+// k0s's kube-router. It's there when an earlier cluster of the same name ran Cilium, and would
+// install Cilium over that network.
+func removeCiliumApp(clusterDir string) error {
+	for _, name := range constants.CiliumTemplateNames {
+		err := os.Remove(path.Join(clusterDir, strings.TrimSuffix(name, ".tmpl")))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // Creates / updates the KubeOne config file used to provision the main cluster, when using the

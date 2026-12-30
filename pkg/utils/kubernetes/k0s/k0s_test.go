@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -122,7 +123,45 @@ func TestWriteConfigWithoutLANAddress(t *testing.T) {
 
 	cluster, err := WriteConfig(context.Background(), "v1.36.8+k0s.0", false)
 	require.NoError(t, err)
-	assert.Empty(t, cluster.Spec.K0s.Config, "k0sctl generates the default k0s config")
+	assert.Nil(t, cluster.Spec.K0s.Config.Dig("spec", "api"), "k0sctl generates the default k0s API config")
+}
+
+// A new cluster leaves the network and kube-proxy to Cilium. One an earlier clusteraid installed
+// keeps k0s's kube-router, which k0s can't change.
+func TestWriteConfigLeavesTheNetworkToCilium(t *testing.T) {
+	useTestCluster(t, "v1.36.2", "")
+	kubeRouter := `apiVersion: k0sctl.k0sproject.io/v1beta1
+kind: Cluster
+metadata: {name: home}
+spec:
+  hosts: [{localhost: true, role: controller+worker, noTaints: true}]
+  k0s: {version: v1.36.8+k0s.0}
+`
+	require.NoError(t, os.WriteFile(constants.OutputPathLocalK0sctlConfig, []byte(kubeRouter), 0o600))
+
+	cluster, err := WriteConfig(context.Background(), "v1.36.8+k0s.0", true)
+	require.NoError(t, err)
+	assert.False(t, UsesCilium(cluster), "installed with kube-router")
+
+	// The same k0sctl config, left from a cluster that's gone.
+	cluster, err = WriteConfig(context.Background(), "v1.36.8+k0s.0", false)
+	require.NoError(t, err)
+	assert.True(t, UsesCilium(cluster))
+	assert.Equal(t, "custom", cluster.Spec.K0s.Config.Dig("spec", "network", "provider"))
+	assert.Equal(t, true, cluster.Spec.K0s.Config.Dig("spec", "network", "kubeProxy", "disabled"))
+
+	cluster, err = WriteConfig(context.Background(), "v1.36.9+k0s.0", true)
+	require.NoError(t, err)
+	assert.True(t, UsesCilium(cluster), "a rerun or an upgrade keeps Cilium")
+
+	// general.yaml picks kube-router: for a new install only.
+	config.ParsedGeneralConfig.Cloud.Local.Network = constants.LocalNetworkKubeRouter
+	cluster, err = WriteConfig(context.Background(), "v1.36.9+k0s.0", true)
+	require.NoError(t, err)
+	assert.True(t, UsesCilium(cluster), "an installed cluster can't change it")
+	cluster, err = WriteConfig(context.Background(), "v1.36.9+k0s.0", false)
+	require.NoError(t, err)
+	assert.False(t, UsesCilium(cluster))
 }
 
 func TestReadConfigWithoutOne(t *testing.T) {
@@ -301,4 +340,26 @@ func TestIsInstalledCluster(t *testing.T) {
 	_, known, err = IsInstalledCluster(context.Background())
 	require.NoError(t, err)
 	assert.False(t, known, "no k0s CA on the machine")
+}
+
+// Cilium's ports count too, unless the cluster runs kube-router : with one taken, its pod can't
+// start and the node never gets Ready.
+func TestCheckPortsFree(t *testing.T) {
+	// Mutates package seams and the config — sequential only.
+	useTestCluster(t, "v1.36.8", "")
+	origK0s, origCilium := k0sPorts, ciliumPorts
+	t.Cleanup(func() { k0sPorts, ciliumPorts = origK0s, origCilium })
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+	taken, err := strconv.Atoi(port)
+	require.NoError(t, err)
+
+	k0sPorts, ciliumPorts = nil, []int{taken}
+	require.ErrorContains(t, CheckPortsFree(), "port "+port+" is taken")
+
+	config.ParsedGeneralConfig.Cloud.Local.Network = constants.LocalNetworkKubeRouter
+	require.NoError(t, CheckPortsFree())
 }

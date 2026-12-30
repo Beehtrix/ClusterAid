@@ -73,6 +73,10 @@ type TemplateValues struct {
 	// default to the LocalPV provisioner's StorageClass.
 	LocalK0s bool
 
+	// CiliumWithoutEnvoy leaves out Envoy, which this machine's kernel can't run : a crashing Envoy
+	// would keep Cilium from ever getting ready.
+	CiliumWithoutEnvoy bool
+
 	// BYOHConfig and BYOHVersion (the BYOH controller version KubeAid's capi-cluster chart
 	// installs, which must match the agent clusteraid puts on the hosts).
 	BYOHConfig  *config.BYOHConfig
@@ -554,6 +558,11 @@ func getTemplateValues(ctx context.Context) *TemplateValues {
 		templateValues.ControlPlaneEndpointPort = strconv.FormatUint(uint64(endpoint.Port), 10)
 
 	default:
+		if config.LocalK0sEnabled() {
+			setLocalK0sCiliumValues(templateValues)
+			break
+		}
+
 		// For local/dev clusters, the main cluster endpoint may not be available yet.
 		endpoint, endpointErr := kubernetes.GetMainClusterEndpoint(ctx)
 		assert.AssertErrNil(ctx, endpointErr, "Failed getting main cluster endpoint")
@@ -743,13 +752,17 @@ func appendCloudProviderNonSecretTemplateNames(templateNames []string) []string 
 		// The common cloud-specific templates (Cilium, Cluster API) are already in the list.
 		return append(templateNames, constants.BYOHSpecificNonSecretTemplateNames...)
 	case constants.CloudProviderLocal:
-		// No Cilium or Cluster API on Local. The rest stays : the security Apps, the Git CA bundle.
+		// No Cluster API on Local, and Cilium only with k0s : K3s brings its own network. The rest
+		// stays : the security Apps, the Git CA bundle.
 		templateNames = slices.DeleteFunc(slices.Clone(templateNames), func(name string) bool {
 			return slices.Contains(constants.CommonCloudSpecificNonSecretTemplateNames, name)
 		})
 		// K3s brings its own StorageClass, k0s doesn't.
 		if config.LocalK0sEnabled() {
-			return slices.Concat(templateNames, constants.LocalPVProvisionerTemplateNames)
+			templateNames = slices.Concat(templateNames, constants.LocalPVProvisionerTemplateNames)
+			if localK0sUsesCilium() {
+				templateNames = append(templateNames, constants.CiliumTemplateNames...)
+			}
 		}
 		return templateNames
 	default:

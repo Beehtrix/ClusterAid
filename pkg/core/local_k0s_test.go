@@ -5,6 +5,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,10 +13,12 @@ import (
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	helmValues "helm.sh/helm/v3/pkg/cli/values"
 
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
 	"github.com/Obmondo/clusteraid/pkg/globals"
+	"github.com/Obmondo/clusteraid/pkg/utils/kubernetes/k0s"
 )
 
 // The terminal shows each phase k0sctl starts, the k0s download, and its warnings, not the
@@ -358,4 +361,44 @@ func TestCheckLocalKernel(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
+}
+
+// A new cluster gets Cilium with the ArgoCD App's values. One with kube-router keeps it : k0s can't
+// change its network.
+func TestEnsureLocalK0sNetwork(t *testing.T) {
+	// Mutates package seams, constants and the environment — sequential only.
+	origInstall, origEnvoy, origTemp := installCiliumFn, runsEnvoyFn, constants.TempDirectory
+	t.Cleanup(func() {
+		installCiliumFn, runsEnvoyFn, constants.TempDirectory = origInstall, origEnvoy, origTemp
+	})
+	t.Setenv(constants.EnvNameKubeconfig, "another cluster's")
+	constants.TempDirectory = t.TempDir()
+	runsEnvoyFn = func() bool { return true }
+
+	var installs int
+	var installErr error
+	installCiliumFn = func(_ context.Context, values *helmValues.Options) error {
+		installs++
+		assert.Equal(t, constants.OutputPathManagementClusterHostKubeconfig, os.Getenv(constants.EnvNameKubeconfig))
+		require.Len(t, values.ValueFiles, 1)
+		content, err := os.ReadFile(values.ValueFiles[0])
+		require.NoError(t, err)
+		assert.Contains(t, string(content), "k8sServiceHost: 127.0.0.1")
+		return installErr
+	}
+
+	thisConfigsK0sIsInstalled(t)
+	kubeRouter, err := k0s.ReadConfig()
+	require.NoError(t, err)
+	require.NoError(t, ensureLocalK0sNetwork(t.Context(), kubeRouter))
+	assert.Zero(t, installs, "kube-router stays")
+
+	writeFile(t, constants.OutputPathLocalK0sctlConfig, testK0sctlConfig+"    config: {spec: {network: {provider: custom}}}\n")
+	cilium, err := k0s.ReadConfig()
+	require.NoError(t, err)
+	require.NoError(t, ensureLocalK0sNetwork(t.Context(), cilium))
+	assert.Equal(t, 1, installs)
+
+	installErr = errors.New("timed out")
+	require.ErrorContains(t, ensureLocalK0sNetwork(t.Context(), cilium), "installing Cilium: timed out")
 }
