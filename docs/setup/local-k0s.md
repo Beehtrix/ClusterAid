@@ -35,7 +35,7 @@ use [bare metal](../architecture/bare-metal-provisioning.md) or
   CLI doesn't need Docker.
 - Nothing else on the machine using the ports k0s and Cilium need, like another
   Kubernetes: 6443, 9443, 8132, 2380 and 10250 for k0s, and 4240, 4244, 9234,
-  9878, 9879, 9890, 9891 and 9963 to 9965 for Cilium.
+  9878, 9879, 9890, 9891, 9963 to 9965 and UDP 8472 for Cilium.
 - The CLI checks the kernel, the firewall and the ports before it installs.
 - The rest is as for K3D: `kubectl`, clusteraid and a GitHub account. See
   [Before you start](local-k3d.md#before-you-start).
@@ -303,6 +303,7 @@ The config repository, the deploy keys and `$DEMO_DIR` stay, as for K3D: see
 | `sudo didn't take the password` | Your user can't use sudo, or the password was wrong. Run the CLI as a user who can |
 | `sudo needs your password, but there's no terminal to ask on` | Run the CLI in a terminal, or let your user run sudo without a password |
 | `port 6443 is taken, probably by another Kubernetes` | Another Kubernetes (k3s, microk8s, kind) runs on this machine. `sudo ss -ltnp sport = :6443` shows which. Stop it, or use [K3D](local-k3d.md) |
+| `UDP port 8472 is taken, and Cilium needs it` | Another Kubernetes left its network link, like k3s's `flannel.1`, which stays after `systemctl stop k3s`. `ip -d link show type vxlan` shows it. Run `k3s-killall.sh`, or delete the link with `sudo ip link delete` |
 | `this machine runs kernel …, and Cilium, the cluster's network, needs 5.10 or later` | Upgrade the operating system, or set `cloud.local.network` to `kube-router`: see [Network](#network) |
 | `ufw is on, and keeps the cluster's pods from the Kubernetes API` | Run the command it shows, then bootstrap again: see [Firewalls](#firewalls) |
 | CoreDNS or the Argo CD pods keep restarting after you turned a firewall on | It keeps them from the Kubernetes API: see [Firewalls](#firewalls) |

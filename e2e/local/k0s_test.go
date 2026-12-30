@@ -21,7 +21,7 @@ import (
 
 // TestLocalK0s installs k0s on this machine, reinstalls it after a reset, upgrades it one minor
 // version, deletes it, and bootstraps the same config again with kube-router. It also checks a kernel
-// whose modules are gone stops an install.
+// whose modules are gone, and a network link k3s left, stop an install.
 func TestLocalK0s(t *testing.T) {
 	older, newer := k8sVersions(t, true)
 	c := newCluster(t, "e2e-k0s", "k0s", older)
@@ -49,6 +49,17 @@ func TestLocalK0s(t *testing.T) {
 		assert.Contains(t, output, "its modules are gone")
 		_, statErr := os.Stat("/etc/systemd/system/k0scontroller.service")
 		assert.True(t, os.IsNotExist(statErr), "k0s wasn't installed")
+	})
+
+	step(t, "network link k3s left stops the install", func(t *testing.T) {
+		sudo(t, "ip", "link", "add", "flannel.1", "type", "vxlan", "id", "1", "dstport", "8472")
+		defer sudo(t, "ip", "link", "delete", "flannel.1")
+		sudo(t, "ip", "link", "set", "flannel.1", "up")
+
+		t.Log("expected failure: flannel.1 is there on purpose, so the bootstrap below must stop with \"UDP port 8472 is taken\"")
+		output, err := c.run(5*time.Minute, "cluster", "bootstrap", "--skip-monitoring-setup", "--skip-pr-workflow")
+		require.Error(t, err)
+		assert.Contains(t, output, "UDP port 8472 is taken")
 	})
 
 	step(t, "bootstrap", func(t *testing.T) {

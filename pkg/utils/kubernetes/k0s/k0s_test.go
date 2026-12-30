@@ -359,7 +359,31 @@ func TestCheckPortsFree(t *testing.T) {
 
 	k0sPorts, ciliumPorts = nil, []int{taken}
 	require.ErrorContains(t, CheckPortsFree(), "port "+port+" is taken")
+	require.ErrorContains(t, CheckPortsFree(), "cloud.local.network to kube-router")
 
 	config.ParsedGeneralConfig.Cloud.Local.Network = constants.LocalNetworkKubeRouter
 	require.NoError(t, CheckPortsFree())
+}
+
+// Cilium's network link needs its UDP port, which kube-router doesn't use.
+func TestCheckVXLANPortFree(t *testing.T) {
+	// Mutates package seams and the config — sequential only.
+	useTestCluster(t, "v1.36.8", "")
+	orig := ciliumVXLANPort
+	t.Cleanup(func() { ciliumVXLANPort = orig })
+	conn, err := net.ListenPacket("udp", "0.0.0.0:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	_, port, err := net.SplitHostPort(conn.LocalAddr().String())
+	require.NoError(t, err)
+	ciliumVXLANPort, err = strconv.Atoi(port)
+	require.NoError(t, err)
+
+	require.ErrorContains(t, CheckVXLANPortFree(), "ip -d link show type vxlan")
+	config.ParsedGeneralConfig.Cloud.Local.Network = constants.LocalNetworkKubeRouter
+	require.NoError(t, CheckVXLANPortFree())
+
+	config.ParsedGeneralConfig.Cloud.Local.Network = ""
+	require.NoError(t, conn.Close())
+	require.NoError(t, CheckVXLANPortFree())
 }

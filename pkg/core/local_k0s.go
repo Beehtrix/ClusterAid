@@ -138,6 +138,9 @@ func applyLocalK0s(ctx context.Context, k0sVersion string) error {
 		if err := k0s.RemoveCilium(ctx); err != nil {
 			return err
 		}
+		if err := k0s.CheckVXLANPortFree(); err != nil {
+			return err
+		}
 	}
 	raised, err := k0s.EnsureInotifyLimits(ctx)
 	if err != nil {

@@ -530,6 +530,9 @@ var (
 	// ciliumPorts are the ports Cilium's pods listen on : health, Hubble, APIs, Envoy and metrics. When one
 	// is taken, its pod can't start, and the node may never get Ready.
 	ciliumPorts = []int{4240, 4244, 9234, 9878, 9879, 9890, 9891, 9963, 9964, 9965}
+
+	// ciliumVXLANPort is the UDP port of Cilium's network link.
+	ciliumVXLANPort = 8472
 )
 
 // CheckPortsFree says which port the cluster needs is taken, often by another Kubernetes on this
@@ -542,10 +545,30 @@ func CheckPortsFree() error {
 	for _, port := range ports {
 		listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 		if err != nil {
+			instead := "or use local-k3d"
+			if slices.Contains(ciliumPorts, port) {
+				instead = "or set cloud.local.network to kube-router"
+			}
 			return fmt.Errorf("port %d is taken, probably by another Kubernetes on this machine (k3s, microk8s, kind), "+
-				"and the cluster needs it: 'sudo ss -ltnp sport = :%d' shows what uses it. Stop that, or use local-k3d", port, port)
+				"and the cluster needs it: 'sudo ss -ltnp sport = :%d' shows what uses it. Stop that, %s", port, port, instead)
 		}
 		_ = listener.Close()
 	}
 	return nil
+}
+
+// CheckVXLANPortFree says when a network link holds the port of Cilium's, as k3s's flannel.1 does,
+// also once k3s is stopped. The node would get Ready, but no pod with an address of its own. It's for
+// after RemoveCilium: Cilium's own link of a cluster that's gone holds the port too.
+func CheckVXLANPortFree() error {
+	if config.LocalKubeRouterEnabled() {
+		return nil
+	}
+	conn, err := net.ListenPacket("udp", fmt.Sprintf(":%d", ciliumVXLANPort))
+	if err != nil {
+		return fmt.Errorf("UDP port %d is taken, and Cilium needs it, most likely by a network link another Kubernetes left: "+
+			"'ip -d link show type vxlan' shows it. k3s-killall.sh removes k3s's, and 'sudo ip link delete <name>' any other. "+
+			"Or set cloud.local.network to kube-router", ciliumVXLANPort)
+	}
+	return conn.Close()
 }
