@@ -258,8 +258,6 @@ func ensureLocalK0sNetwork(ctx context.Context, cluster *v1beta1.Cluster) error 
 	utils.MustSetEnv(constants.EnvNameKubeconfig, constants.OutputPathManagementClusterHostKubeconfig)
 
 	release := progress.FromCtx(ctx).InProgress("Installing Cilium, the cluster's network (up to 10m)")
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	defer cancel()
 	err := installCiliumFn(ctx, &helmValues.Options{ValueFiles: []string{valuesFile}})
 	release()
 	if err != nil {
