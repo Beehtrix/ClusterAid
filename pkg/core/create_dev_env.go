@@ -123,7 +123,7 @@ func CreateDevEnv(ctx context.Context, args *CreateDevEnvArgs) {
 	} else {
 		if globals.CloudProviderName == constants.CloudProviderLocal && k0sInstalledFn() {
 			printWarning(ctx, "k0s still runs on this machine, unused by this K3D cluster",
-				"Delete it if you don't need it: "+ui.Command("sudo k0s reset")+", then reboot")
+				"To delete it, set cloud.local.distribution to k0s, run "+ui.Command("clusteraid cluster delete main")+", then set it back and bootstrap again")
 		}
 		clusterName := resolveManagementClusterName(args.ManagementClusterName)
 		err = k3d.CreateK3DCluster(ctx, clusterName)
