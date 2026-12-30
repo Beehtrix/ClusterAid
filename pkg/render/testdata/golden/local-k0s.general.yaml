@@ -27,5 +27,6 @@ cluster:
 cloud:
   local:
     distribution: k0s
+    network: cilium
     lanAddress: "192.168.1.20"
 

@@ -324,6 +324,7 @@ type PromptedConfig struct {
 
 	// Local.
 	LocalDistribution string
+	LocalNetwork      string
 	LocalLANAddress   string
 
 	Obmondo *ObmondoConfig

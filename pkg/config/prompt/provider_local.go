@@ -4,11 +4,13 @@
 package prompt
 
 import (
+	"cmp"
 	"net"
 	"strings"
 
 	"github.com/charmbracelet/huh"
 
+	"github.com/Obmondo/clusteraid/pkg/constants"
 	"github.com/Obmondo/clusteraid/pkg/utils/ui"
 )
 
@@ -26,10 +28,11 @@ func newLocalProvider() *localPrompter {
 func (p *localPrompter) SummaryLines(cfg *PromptedConfig) []string {
 	// k0s's API listens on every interface, like any Kubernetes node's : only the kubeconfigs differ.
 	if isLocalK0s(cfg) {
+		network := "  Network:       " + cmp.Or(cfg.LocalNetwork, constants.LocalNetworkCilium)
 		if cfg.LocalLANAddress == "" {
-			return []string{"  API access:    port 6443 on every interface, kubeconfig for this machine"}
+			return []string{network, "  API access:    port 6443 on every interface, kubeconfig for this machine"}
 		}
-		return []string{"  API access:    port 6443 on every interface, kubeconfigs for this machine and the LAN, at " + cfg.LocalLANAddress}
+		return []string{network, "  API access:    port 6443 on every interface, kubeconfigs for this machine and the LAN, at " + cfg.LocalLANAddress}
 	}
 	if cfg.LocalLANAddress == "" {
 		return []string{"  API access:    only this machine"}
@@ -54,7 +57,22 @@ func (p *localPrompter) RunCredentialsForm(cfg *PromptedConfig, _ *autoDetectedC
 			docsLink("setup/local-k0s.md#reach-the-cluster-from-your-lan")
 	}
 
+	network := cmp.Or(cfg.LocalNetwork, constants.LocalNetworkCilium)
+
 	err := ui.NewForm(
+		huh.NewGroup(
+			huh.NewSelect[string]().
+				Title("Which network should the cluster use?").
+				Options(
+					huh.NewOption("Cilium (recommended)", constants.LocalNetworkCilium),
+					huh.NewOption("kube-router, k0s's own", constants.LocalNetworkKubeRouter),
+				).
+				Value(&network),
+		).Description("Cilium has network policies of its own, and gives LoadBalancer Services this machine's "+
+			"address. kube-router is lighter, and has only Kubernetes's network policies.\n"+
+			"You can't change the network once the cluster is installed.\n"+
+			docsLink("setup/local-k0s.md#network")).
+			WithHideFunc(func() bool { return !isLocalK0s(cfg) }),
 		huh.NewGroup(
 			huh.NewSelect[string]().
 				Title("Who should reach the cluster's API?").
@@ -77,6 +95,9 @@ func (p *localPrompter) RunCredentialsForm(cfg *PromptedConfig, _ *autoDetectedC
 		return err
 	}
 
+	if isLocalK0s(cfg) {
+		cfg.LocalNetwork = network
+	}
 	if access != localAPIAccessLAN {
 		cfg.LocalLANAddress = ""
 		return nil
