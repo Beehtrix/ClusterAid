@@ -205,7 +205,8 @@ gets this machine's address, and other machines on the LAN reach it there. Two
 things to know:
 
 - It's open to everyone who can reach this machine, whatever ufw or firewalld
-  say. Limit who gets in with the Service's `loadBalancerSourceRanges`.
+  say, and so is every Service's NodePort. Limit who gets in with the Service's
+  `loadBalancerSourceRanges`, which covers its NodePort too.
 - It takes its ports on this machine, even from a program that already listens
   on one. Don't give a Service port 22 or 6443.
 

@@ -12,6 +12,9 @@ cilium:
   nodeIPAM:
     enabled: true
   defaultLBServiceIPAM: nodeipam
+  # Else a Service's loadBalancerSourceRanges leave its NodePort open to everyone.
+  bpf:
+    lbSourceRangeAllTypes: true
   {{- end }}
 
   {{- if .CiliumWithoutEnvoy }}

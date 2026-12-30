@@ -86,6 +86,7 @@ spec:
   k8sServicePort: 6443
   nodeIPAM: {enabled: true}
   defaultLBServiceIPAM: nodeipam
+  bpf: {lbSourceRangeAllTypes: true}
 `, renderEmbeddedTemplate(t, template, values))
 
 	runsEnvoyFn = func() bool { return false }
