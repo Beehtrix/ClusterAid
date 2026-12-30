@@ -188,12 +188,15 @@ func applyLocalK0s(ctx context.Context, k0sVersion string) error {
 		return err
 	}
 
+	// k0sctl can be done before the API answers, as it restarts k0s, even on a rerun.
+	if err := kubernetes.WaitForAPI(ctx, constants.OutputPathManagementClusterHostKubeconfig, 5*time.Minute); err != nil {
+		return fmt.Errorf("%w. 'sudo journalctl -u k0scontroller' shows why", err)
+	}
 	if err := ensureLocalK0sNetwork(ctx, cluster); err != nil {
 		return err
 	}
 
-	// k0sctl can be done before the API answers, as it restarts k0s, even on a rerun. The node
-	// keeps showing Ready while its kubelet restarts, and turns Ready only once Cilium runs, whose
+	// The node keeps showing Ready while its kubelet restarts, and turns Ready only once Cilium runs, whose
 	// images are about 400 MB : on a slow connection that takes a while.
 	release := progress.FromCtx(ctx).InProgress("Waiting for the node to be Ready (up to 15m)")
 	clusterClient, err := kubernetes.WaitForNodesReady(ctx, constants.OutputPathManagementClusterHostKubeconfig, applied, 15*time.Minute,

@@ -71,7 +71,8 @@ func TestLocalK0s(t *testing.T) {
 	})
 
 	step(t, "bootstrap again converges", func(t *testing.T) {
-		c.mustRun(30*time.Minute, "cluster", "bootstrap", "--skip-monitoring-setup", "--skip-pr-workflow")
+		output := c.mustRun(30*time.Minute, "cluster", "bootstrap", "--skip-monitoring-setup", "--skip-pr-workflow")
+		assert.NotContains(t, output, "ERROR")
 		c.requireHealthy()
 	})
 
