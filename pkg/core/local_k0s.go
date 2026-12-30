@@ -187,7 +187,12 @@ func applyLocalK0s(ctx context.Context, k0sVersion string) error {
 	if err := k0s.WriteKubeconfigs(kubeconfig.Bytes()); err != nil {
 		return err
 	}
+	return startLocalK0sNetwork(ctx, cluster, applied)
+}
 
+// startLocalK0sNetwork installs the network of the k0s cluster on this machine, and waits for its node,
+// its network and DNS. k0sctl was done at applied.
+func startLocalK0sNetwork(ctx context.Context, cluster *v1beta1.Cluster, applied time.Time) error {
 	// k0sctl can be done before the API answers, as it restarts k0s, even on a rerun.
 	if err := kubernetes.WaitForAPI(ctx, constants.OutputPathManagementClusterHostKubeconfig, 5*time.Minute); err != nil {
 		return fmt.Errorf("%w. 'sudo journalctl -u k0scontroller' shows why", err)
