@@ -454,16 +454,21 @@ func IsInstalledCluster(ctx context.Context) (same, known bool, err error) {
 	return bytes.Equal(bytes.TrimSpace(kept), bytes.TrimSpace(onMachine)), true, nil
 }
 
-// asRoot runs a command as root, with stdin as its input : directly as root, else with sudo,
-// which EnsureSudo has asked for the password of.
-func asRoot(ctx context.Context, stdin string, args ...string) error {
+// rootCommand is a command that runs as root : directly as root, else with sudo, which EnsureSudo has
+// asked for the password of.
+func rootCommand(ctx context.Context, args ...string) *exec.Cmd {
 	if os.Geteuid() != 0 {
 		args = append([]string{"sudo", "-n"}, args...)
 	}
-	command := exec.CommandContext(ctx, args[0], args[1:]...) //nolint:gosec // fixed commands
+	return exec.CommandContext(ctx, args[0], args[1:]...) //nolint:gosec // fixed commands
+}
+
+// asRoot runs a command as root, with stdin as its input.
+func asRoot(ctx context.Context, stdin string, args ...string) error {
+	command := rootCommand(ctx, args...)
 	command.Stdin = strings.NewReader(stdin)
 	if output, err := command.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
+		return fmt.Errorf("%s: %w: %s", strings.Join(command.Args, " "), err, strings.TrimSpace(string(output)))
 	}
 	return nil
 }

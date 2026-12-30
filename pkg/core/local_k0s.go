@@ -152,6 +152,11 @@ func applyLocalK0s(ctx context.Context, k0sVersion string) error {
 	if err != nil {
 		return err
 	}
+	if newInstall {
+		if err := k0s.CheckFirewall(ctx, cluster); err != nil {
+			return err
+		}
+	}
 	manager, err := newK0sctlManager(cluster)
 	if err != nil {
 		return err
