@@ -141,6 +141,7 @@ then:
   ✓ k0s v1.36.8+k0s.0 is installed (2m 7s)
   ✓ Cilium is installed (10s)
   ✓ The node is Ready (3m 38s)
+  ✓ The network is ready (15s)
 ```
 
 k0sctl downloads the k0s binary for this machine's architecture once, into
@@ -317,6 +318,7 @@ The config repository, the deploy keys and `$DEMO_DIR` stay, as for K3D: see
 | `k0s releases each minor version from .1` | `cluster.k8sVersion` is a `.0` patch. Set it to the `.1` patch the error names, or later |
 | `k0s hasn't released … yet` | k0s releases each Kubernetes patch a few days after upstream. Set `cluster.k8sVersion` to an earlier patch, or wait |
 | `nodes not Ready within 15m` | k0s is up, but its network isn't running yet. `kubectl get pods -A` shows why, often images still pulling on a slow connection. Run bootstrap again: it goes on with the images it has |
+| `the network isn't ready after 15m` | The end of the message says what's missing, Cilium or the cluster's DNS. `kubectl get pods -A` shows why |
 | `installing Cilium: …` | Helm couldn't install it, often because the API stopped answering. `sudo journalctl -u k0scontroller` says why. Run bootstrap again: it goes on where it stopped |
 | k0sctl fails | The terminal shows its last lines, and the full output is in the log under `$DEMO_DIR/logs/`. With systemd, `sudo journalctl -u k0scontroller` has k0s's own log |
 

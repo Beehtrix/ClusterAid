@@ -209,6 +209,15 @@ func applyLocalK0s(ctx context.Context, k0sVersion string) error {
 		return err
 	}
 	progress.FromCtx(ctx).Substep("The node is Ready")
+
+	// Another tool's CNI config, like Podman's, makes the node Ready before Cilium runs.
+	release = progress.FromCtx(ctx).InProgress("Waiting for the cluster's network and DNS (up to 15m)")
+	err = kubernetes.WaitForNetwork(ctx, clusterClient)
+	release()
+	if err != nil {
+		return fmt.Errorf("%w. 'kubectl get pods -A' shows what it waits for", err)
+	}
+	progress.FromCtx(ctx).Substep("The network is ready")
 	return kubernetes.UseVanillaControlPlaneLabel(ctx, clusterClient)
 }
 
