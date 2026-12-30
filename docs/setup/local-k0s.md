@@ -202,7 +202,7 @@ clusteraid installs Cilium right after k0s. From then on Argo CD keeps it, as
 the `cilium` app.
 
 With Cilium, a Service of type `LoadBalancer`, like an ingress controller's,
-gets this machine's address, and other machines on the LAN reach it there. Two
+gets this machine's address, and other machines on the LAN reach it there. Three
 things to know:
 
 - It's open to everyone who can reach this machine, whatever ufw or firewalld
@@ -210,6 +210,9 @@ things to know:
   `loadBalancerSourceRanges`, which covers its NodePort too.
 - It takes its ports on this machine, even from a program that already listens
   on one. Don't give a Service port 22 or 6443.
+- While the cluster runs, Cilium renames the network configs of other container
+  tools in `/etc/cni/net.d`, like nerdctl's and older versions of Podman's, so
+  their containers can lose their network. `cluster delete` puts the names back.
 
 On an arm64 kernel with 39-bit addresses, like Raspberry Pi OS's, Envoy can't
 run, and clusteraid installs Cilium without it. Only HTTP rules in Cilium's
@@ -292,7 +295,9 @@ These stay, and the closing panel lists them: volumes under
 `/var/openebs/local`, the inotify limits in
 `/etc/sysctl.d/99-clusteraid-k0s.conf` and the k0s downloads in
 `~/.cache/k0sctl`. If you let the pods in through a [firewall](#firewalls), that
-rule stays too. k0s recommends a reboot after it's removed.
+rule stays too. On a machine without the `iptables` command, like a default
+Debian, Cilium's iptables rules stay until a reboot. k0s recommends one anyway
+after it's removed.
 
 The config repository, the deploy keys and `$DEMO_DIR` stay, as for K3D: see
 [6. Clean up](local-k3d.md#6-clean-up).
