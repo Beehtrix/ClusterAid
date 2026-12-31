@@ -119,7 +119,7 @@
 
         packages.default = buildGoModule {
           pname = "clusteraid";
-          version = "0.36.0-rc.1";
+          version = "0.36.0-rc.2";
 
           meta = {
             mainProgram = "clusteraid";
