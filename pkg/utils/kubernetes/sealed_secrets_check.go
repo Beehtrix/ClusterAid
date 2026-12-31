@@ -5,6 +5,7 @@ package kubernetes
 
 import (
 	"bytes"
+	"context"
 	"crypto/rsa"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	k8sYAML "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/util/keyutil"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // sealedSecretKindLine tells a SealedSecret's manifest from a file that only mentions one.
@@ -85,6 +87,21 @@ func SealedSecretNamespaces(sealed []sealedSecretsV1Aplha1.SealedSecret, already
 	}
 	slices.Sort(namespaces)
 	return namespaces
+}
+
+// EnsureSealedSecretNamespaces creates the namespaces that the SealedSecrets in dir
+// target, skipping the namespaces already created.
+func EnsureSealedSecretNamespaces(ctx context.Context, dir string, clusterClient client.Client, alreadyCreated []string) error {
+	sealed, err := ReadSealedSecrets(dir)
+	if err != nil {
+		return fmt.Errorf("reading SealedSecrets: %w", err)
+	}
+	for _, namespace := range SealedSecretNamespaces(sealed, alreadyCreated) {
+		if err := CreateNamespace(ctx, namespace, clusterClient); err != nil {
+			return fmt.Errorf("creating namespace %q: %w", namespace, err)
+		}
+	}
+	return nil
 }
 
 // DecodeSealedSecrets reads the SealedSecrets in a manifest.
