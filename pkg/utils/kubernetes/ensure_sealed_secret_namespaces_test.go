@@ -28,7 +28,7 @@ func TestEnsureSealedSecretNamespaces(t *testing.T) {
 	clusterDir := t.TempDir()
 	for _, namespace := range []string{"home-assistant", "monitoring"} {
 		folder := filepath.Join(clusterDir, "sealed-secrets", namespace)
-		require.NoError(t, os.MkdirAll(folder, 0o755))
+		require.NoError(t, os.MkdirAll(folder, 0o750))
 		require.NoError(t, os.WriteFile(filepath.Join(folder, "admin.yaml"), []byte(testSealedSecret), 0o600))
 	}
 
