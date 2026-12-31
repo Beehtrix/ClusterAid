@@ -65,6 +65,28 @@ func ReadSealedSecrets(dir string) ([]sealedSecretsV1Aplha1.SealedSecret, error)
 	return found, nil
 }
 
+// SealedSecretNamespaces returns the namespaces that sealed targets, sorted and without
+// repeats, leaving out the ones in alreadyCreated. ReadSealedSecrets gives a SealedSecret
+// in a folder without a namespace the folder's name, so every entry has one unless the file
+// sits at the top of the cluster folder.
+func SealedSecretNamespaces(sealed []sealedSecretsV1Aplha1.SealedSecret, alreadyCreated []string) []string {
+	skip := make(map[string]bool, len(alreadyCreated)+len(sealed))
+	for _, namespace := range alreadyCreated {
+		skip[namespace] = true
+	}
+	var namespaces []string
+	for i := range sealed {
+		namespace := sealed[i].Namespace
+		if namespace == "" || skip[namespace] {
+			continue
+		}
+		skip[namespace] = true
+		namespaces = append(namespaces, namespace)
+	}
+	slices.Sort(namespaces)
+	return namespaces
+}
+
 // DecodeSealedSecrets reads the SealedSecrets in a manifest.
 func DecodeSealedSecrets(contents []byte) ([]sealedSecretsV1Aplha1.SealedSecret, error) {
 	var found []sealedSecretsV1Aplha1.SealedSecret
