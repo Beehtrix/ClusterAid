@@ -240,6 +240,9 @@ func TestLocalK0s_PromptFlow(t *testing.T) {
 	c.acceptDefault()
 
 	c.expectString("[4/7]")
+	c.expectString("Which network should the cluster use?")
+	c.expectString("Cilium (recommended)")
+	c.acceptDefault()
 	c.expectString("Who should reach the cluster's API?")
 	c.expectString("this picks who gets a kubeconfig")
 	c.acceptDefault()
@@ -273,7 +276,7 @@ func TestLocalK0s_PromptFlow(t *testing.T) {
 	require.NoError(t, cmd.Wait(), "binary must exit cleanly")
 
 	general := readGeneratedFile(t, outputDir, "general.yaml")
-	assert.Contains(t, general, "local:\n    distribution: k0s\n")
+	assert.Contains(t, general, "local:\n    distribution: k0s\n    network: cilium\n")
 	assert.Contains(t, general, "vulnerabilityScanning: true")
 	assert.Regexp(t, `k8sVersion: v1\.\d+\.[1-9]\d*\n`, general, "k0s releases each minor version from .1")
 }

@@ -827,22 +827,29 @@ func installCiliumOnManagedCluster(ctx context.Context) {
 	assert.AssertErrNil(ctx, err, "Failed getting main cluster endpoint")
 	assert.AssertNotNil(ctx, endpoint, "Main cluster kubeconfig has no endpoint — cannot install Cilium")
 
-	// KUBECONFIG already points at the main cluster's kubeconfig here — the
-	// Helm SDK picks it up from the environment.
-	err = kubernetes.HelmInstallOrUpgrade(ctx, &kubernetes.HelmInstallArgs{
-		ChartPath: path.Join(utils.GetKubeAidDir(), "argocd-helm-charts/cilium"),
-
-		Namespace:   "cilium",
-		ReleaseName: "cilium",
-		Values: &helmValues.Options{
-			Values: []string{
-				"cilium.kubeProxyReplacement=true",
-				fmt.Sprintf("cilium.k8sServiceHost=%s", endpoint.Hostname()),
-				fmt.Sprintf("cilium.k8sServicePort=%s", endpoint.Port()),
-			},
+	err = installCilium(ctx, &helmValues.Options{
+		Values: []string{
+			"cilium.kubeProxyReplacement=true",
+			fmt.Sprintf("cilium.k8sServiceHost=%s", endpoint.Hostname()),
+			fmt.Sprintf("cilium.k8sServicePort=%s", endpoint.Port()),
 		},
 	})
 	assert.AssertErrNil(ctx, err, "Failed installing Cilium on the managed cluster")
+}
+
+// installCilium installs KubeAid's Cilium chart on the cluster KUBECONFIG points at : the Helm SDK
+// picks it up from the environment.
+func installCilium(ctx context.Context, values *helmValues.Options) error {
+	// Else an API that doesn't answer is tried forever.
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	return kubernetes.HelmInstallOrUpgrade(ctx, &kubernetes.HelmInstallArgs{
+		ChartPath: path.Join(utils.GetKubeAidDir(), "argocd-helm-charts/cilium"),
+
+		Namespace:   constants.NamespaceCilium,
+		ReleaseName: "cilium",
+		Values:      values,
+	})
 }
 
 func provisionMainClusterUsingKubeOne(ctx context.Context) {

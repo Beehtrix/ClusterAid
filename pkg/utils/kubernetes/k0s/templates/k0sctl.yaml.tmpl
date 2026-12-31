@@ -17,7 +17,7 @@ spec:
       uploadBinary: true
   k0s:
     version: {{ .Version }}
-    {{- if or .LANAddress .ServiceCIDR .PodCIDR }}
+    {{- if or .Cilium .LANAddress .ServiceCIDR .PodCIDR }}
     config:
       spec:
         {{- if .LANAddress }}
@@ -26,9 +26,16 @@ spec:
           sans:
             - {{ .LANAddress }}
         {{- end }}
-        {{- if or .ServiceCIDR .PodCIDR }}
-        # This machine's addresses are inside k0s's default CIDRs.
+        {{- if or .Cilium .ServiceCIDR .PodCIDR }}
         network:
+          {{- if .Cilium }}
+          # clusteraid installs Cilium, KubeAid's network everywhere else too, in place of k0s's
+          # kube-router and kube-proxy.
+          provider: custom
+          kubeProxy:
+            disabled: true
+          {{- end }}
+          {{- /* Set when this machine's addresses are inside k0s's default CIDRs. */}}
           {{- with .ServiceCIDR }}
           serviceCIDR: {{ . }}
           {{- end }}

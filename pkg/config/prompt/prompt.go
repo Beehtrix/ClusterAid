@@ -947,6 +947,8 @@ func runBasicsForm(cfg *PromptedConfig, askName bool) error {
 	cfg.CloudProvider, cfg.LocalDistribution = providerChoice, ""
 	if providerChoice == localK0sChoice {
 		cfg.CloudProvider, cfg.LocalDistribution = constants.CloudProviderLocal, constants.LocalDistributionK0s
+	} else {
+		cfg.LocalNetwork = "" // Only k0s is asked.
 	}
 
 	switch {
@@ -1555,7 +1557,7 @@ func providerStepTitle(provider string) string {
 	case constants.CloudProviderBYOH:
 		return "BYOH hosts"
 	case constants.CloudProviderLocal:
-		return "Local cluster access"
+		return "Local cluster settings"
 	}
 	return ""
 }

@@ -451,6 +451,7 @@ func goldenCases() []goldenCase {
 
 				CloudProvider:     "local",
 				LocalDistribution: "k0s",
+				LocalNetwork:      "cilium",
 				LocalLANAddress:   "192.168.1.20",
 			},
 		},

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -18,12 +19,14 @@ import (
 	"github.com/k0sproject/k0sctl/phase"
 	"github.com/k0sproject/k0sctl/pkg/apis/k0sctl.k0sproject.io/v1beta1"
 	log "github.com/sirupsen/logrus"
+	helmValues "helm.sh/helm/v3/pkg/cli/values"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/Obmondo/clusteraid/pkg/config"
 	"github.com/Obmondo/clusteraid/pkg/constants"
 	"github.com/Obmondo/clusteraid/pkg/globals"
+	"github.com/Obmondo/clusteraid/pkg/utils"
 	"github.com/Obmondo/clusteraid/pkg/utils/assert"
 	"github.com/Obmondo/clusteraid/pkg/utils/kernel"
 	"github.com/Obmondo/clusteraid/pkg/utils/kubernetes"
@@ -115,14 +118,29 @@ func applyLocalK0s(ctx context.Context, k0sVersion string) error {
 		printWarning(ctx, "A kernel update is waiting for a reboot: reboot first if you can, so k0s starts on the new kernel",
 			"waiting: "+strings.Join(pending, ", "))
 	}
-	// Once k0s runs, it holds these ports itself.
-	if !k0sInstalledFn() {
+	newInstall := !k0sInstalledFn()
+	if newInstall {
+		if !config.LocalKubeRouterEnabled() {
+			if err := kernel.CheckCilium(); err != nil {
+				return err
+			}
+		}
+		// Once k0s runs, it holds these ports itself.
 		if err := k0s.CheckPortsFree(); err != nil {
 			return err
 		}
 	}
 	if err := k0s.EnsureSudo(ctx); err != nil {
 		return err
+	}
+	// 'k0s reset' by hand leaves Cilium's. Before the config, whose CIDRs would avoid its addresses.
+	if newInstall {
+		if err := k0s.RemoveCilium(ctx); err != nil {
+			return err
+		}
+		if err := k0s.CheckVXLANPortFree(); err != nil {
+			return err
+		}
 	}
 	raised, err := k0s.EnsureInotifyLimits(ctx)
 	if err != nil {
@@ -139,9 +157,14 @@ func applyLocalK0s(ctx context.Context, k0sVersion string) error {
 		}
 	}
 
-	cluster, err := k0s.WriteConfig(ctx, k0sVersion, k0sInstalledFn())
+	cluster, err := k0s.WriteConfig(ctx, k0sVersion, !newInstall)
 	if err != nil {
 		return err
+	}
+	if newInstall {
+		if err := k0s.CheckFirewall(ctx, cluster); err != nil {
+			return err
+		}
 	}
 	manager, err := newK0sctlManager(cluster)
 	if err != nil {
@@ -164,21 +187,112 @@ func applyLocalK0s(ctx context.Context, k0sVersion string) error {
 	if err := k0s.WriteKubeconfigs(kubeconfig.Bytes()); err != nil {
 		return err
 	}
+	return startLocalK0sNetwork(ctx, cluster, applied)
+}
 
-	// k0sctl can be done before the API answers, as it restarts k0s, even on a rerun. The node
-	// keeps showing Ready while its kubelet restarts, and turns Ready only once its network is up.
-	release := progress.FromCtx(ctx).InProgress("Waiting for the node to be Ready (up to 10m)")
-	clusterClient, err := kubernetes.WaitForNodesReady(ctx, constants.OutputPathManagementClusterHostKubeconfig, applied, 10*time.Minute,
+// startLocalK0sNetwork installs the network of the k0s cluster on this machine, and waits for its node,
+// its network and DNS. k0sctl was done at applied.
+func startLocalK0sNetwork(ctx context.Context, cluster *v1beta1.Cluster, applied time.Time) error {
+	// k0sctl can be done before the API answers, as it restarts k0s, even on a rerun.
+	if err := kubernetes.WaitForAPI(ctx, constants.OutputPathManagementClusterHostKubeconfig, 5*time.Minute); err != nil {
+		return fmt.Errorf("%w. 'sudo journalctl -u k0scontroller' shows why", err)
+	}
+	if err := ensureLocalK0sNetwork(ctx, cluster); err != nil {
+		return err
+	}
+
+	// The node keeps showing Ready while its kubelet restarts, and turns Ready only once Cilium runs, whose
+	// images are about 400 MB : on a slow connection that takes a while.
+	release := progress.FromCtx(ctx).InProgress("Waiting for the node to be Ready (up to 15m)")
+	clusterClient, err := kubernetes.WaitForNodesReady(ctx, constants.OutputPathManagementClusterHostKubeconfig, applied, 15*time.Minute,
 		kubernetes.NodeWaitHints{
 			NotRegistered: "no node yet: 'sudo journalctl -u k0scontroller' shows why",
-			NotReady:      "node not Ready yet, often images still pulling: 'kubectl describe node' shows why",
+			NotReady:      "node not Ready yet, often images still pulling: 'kubectl get pods -A' shows which",
 		})
 	release()
 	if err != nil {
 		return err
 	}
 	progress.FromCtx(ctx).Substep("The node is Ready")
+
+	// Another tool's CNI config, like Podman's, makes the node Ready before Cilium runs.
+	release = progress.FromCtx(ctx).InProgress("Waiting for the cluster's network and DNS (up to 15m)")
+	err = kubernetes.WaitForNetwork(ctx, clusterClient)
+	release()
+	if err != nil {
+		return fmt.Errorf("%w. 'kubectl get pods -A' shows what it waits for", err)
+	}
+	progress.FromCtx(ctx).Substep("The network is ready")
 	return kubernetes.UseVanillaControlPlaneLabel(ctx, clusterClient)
+}
+
+// Tests replace these.
+var (
+	installCiliumFn = installCilium
+	runsEnvoyFn     = kernel.RunsEnvoy
+)
+
+// setLocalK0sCiliumValues sets what values-cilium.yaml.tmpl needs for the k0s cluster on this
+// machine. Cilium's pods that need the API use the host's network, so they reach it on 127.0.0.1,
+// whatever address this machine has on its networks.
+func setLocalK0sCiliumValues(values *TemplateValues) {
+	values.LocalK0s = true
+	values.ControlPlaneEndpoint, values.ControlPlaneEndpointPort = "127.0.0.1", "6443"
+	values.CiliumWithoutEnvoy = !runsEnvoyFn()
+}
+
+// ensureLocalK0sNetwork installs Cilium on the k0s cluster on this machine, unless it runs k0s's
+// kube-router : its node only gets Ready with it. Once it's there, the cilium ArgoCD App keeps it,
+// and a rerun leaves it alone. k0s can't change the network of an installed cluster, so one that
+// isn't what general.yaml picks stays.
+func ensureLocalK0sNetwork(ctx context.Context, cluster *v1beta1.Cluster) error {
+	running, picked := constants.LocalNetworkKubeRouter, constants.LocalNetworkCilium
+	if k0s.UsesCilium(cluster) {
+		running = constants.LocalNetworkCilium
+	}
+	if config.LocalKubeRouterEnabled() {
+		picked = constants.LocalNetworkKubeRouter
+	}
+	if running != picked {
+		printWarning(ctx, fmt.Sprintf("This cluster runs %s, not %s: an installed cluster can't change its network", running, picked),
+			fmt.Sprintf("To keep it, set cloud.local.network to %s. To get %s, delete the cluster and bootstrap again", running, picked))
+	}
+	if running == constants.LocalNetworkKubeRouter {
+		return nil
+	}
+
+	// The values the cilium ArgoCD App gets, so it changes nothing when it takes over.
+	values := &TemplateValues{}
+	setLocalK0sCiliumValues(values)
+	valuesFile := path.Join(constants.TempDirectory, "values-cilium.yaml")
+	createFileFromTemplate(ctx, valuesFile, "argocd-apps/values-cilium.yaml.tmpl", values)
+	if values.CiliumWithoutEnvoy {
+		printWarning(ctx, "This machine's kernel can't run Envoy, so Cilium goes without it: HTTP rules in network policies won't work",
+			"Rules on ports, addresses, pods and DNS names do. A kernel with 48-bit addresses, like Ubuntu's, runs Envoy")
+	}
+
+	// The Helm SDK reads it.
+	utils.MustSetEnv(constants.EnvNameKubeconfig, constants.OutputPathManagementClusterHostKubeconfig)
+
+	release := progress.FromCtx(ctx).InProgress("Installing Cilium, the cluster's network (up to 10m)")
+	err := installCiliumFn(ctx, &helmValues.Options{ValueFiles: []string{valuesFile}})
+	release()
+	if err != nil {
+		return fmt.Errorf("installing Cilium: %w. 'kubectl -n cilium get pods' shows what it waits for, and "+
+			"'sudo journalctl -u k0scontroller' why no pod starts", err)
+	}
+	progress.FromCtx(ctx).Substep("Cilium is installed")
+	return nil
+}
+
+// localK0sUsesCilium reports whether the k0s cluster on this machine has Cilium, from the k0sctl
+// config its install wrote. Without one, it's yet to be installed, with what general.yaml picks.
+func localK0sUsesCilium() bool {
+	cluster, err := k0s.ReadConfig()
+	if err != nil || cluster == nil {
+		return !config.LocalKubeRouterEnabled()
+	}
+	return k0s.UsesCilium(cluster)
 }
 
 // Tests replace it.
@@ -234,7 +348,10 @@ func resetLocalK0s(ctx context.Context) error {
 	// The operator agreed already, so k0sctl doesn't ask again.
 	phase.Force = true
 	defer func() { phase.Force = false }()
-	return runK0sctl(ctx, "reset", action.Reset{Manager: manager, Stdout: os.Stdout}.Run)
+	if err := runK0sctl(ctx, "reset", action.Reset{Manager: manager, Stdout: os.Stdout}.Run); err != nil {
+		return err
+	}
+	return k0s.RemoveCilium(ctx)
 }
 
 // newK0sctlManager sets up a k0sctl phase manager the way 'k0sctl apply' does.

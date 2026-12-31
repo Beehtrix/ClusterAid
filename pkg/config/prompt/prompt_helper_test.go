@@ -363,6 +363,7 @@ func TestStepSummary(t *testing.T) {
 	cfg := &PromptedConfig{
 		ClusterName: "test", ClusterType: constants.ClusterTypeWorkload,
 		CloudProvider: constants.CloudProviderLocal, LocalDistribution: constants.LocalDistributionK0s,
+		LocalNetwork:          constants.LocalNetworkKubeRouter,
 		VulnerabilityScanning: &no, RuntimeDetection: &yes,
 		KubeaidConfigForkURL: "git@github.com:acme/kubeaid-config.git",
 	}
@@ -371,7 +372,7 @@ func TestStepSummary(t *testing.T) {
 	basics := strings.Join(stepSummary(cfg, stepBasics), "\n")
 	assert.Contains(t, basics, "Name:          test")
 	assert.Contains(t, basics, "Provider:      local-k0s")
-	assert.NotEmpty(t, stepSummary(cfg, providerStepTitle(cfg.CloudProvider)), "the provider's own step")
+	assert.Contains(t, strings.Join(stepSummary(cfg, providerStepTitle(cfg.CloudProvider)), "\n"), "Network:       kube-router")
 	assert.Equal(t, []string{"    NetBird mesh:  no"}, stepSummary(cfg, stepNetBird))
 	assert.Equal(t, []string{"    Risk scans:    no", "    Tetragon:      yes"}, stepSummary(cfg, stepSecurity))
 	assert.Contains(t, strings.Join(stepSummary(cfg, stepGit), "\n"), "Config repo:   git@github.com:acme/kubeaid-config.git")

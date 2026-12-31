@@ -420,6 +420,9 @@ cloud:
   local:
 {{- if eq .LocalDistribution "k0s" }}
     distribution: k0s
+{{- if .LocalNetwork }}
+    network: {{ .LocalNetwork }}
+{{- end }}
 {{- end }}
 {{- if .LocalLANAddress }}
     lanAddress: "{{ .LocalLANAddress }}"

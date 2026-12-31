@@ -1743,5 +1743,27 @@ func TestValidateLocalConfig(t *testing.T) {
 	require.NoError(t, validateLocalConfig(k0s, "v1.36.8", "linux"))
 	require.ErrorContains(t, validateLocalConfig(k0s, "v1.36.8", "darwin"), "this machine runs darwin: set cloud.local.distribution to k3d")
 	require.ErrorContains(t, validateLocalConfig(k0s, "v1.37.0", "linux"), "set cluster.k8sVersion to v1.37.1 or later")
-	require.NoError(t, validateLocalConfig(&config.LocalConfig{Distribution: constants.LocalDistributionK3d}, "v1.37.0", "darwin"))
+	k3d := &config.LocalConfig{Distribution: constants.LocalDistributionK3d}
+	require.NoError(t, validateLocalConfig(k3d, "v1.37.0", "darwin"))
+}
+
+func TestValidateLocalNetwork(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ distribution, network, want string }{
+		{constants.LocalDistributionK0s, "", ""},
+		{constants.LocalDistributionK0s, constants.LocalNetworkCilium, ""},
+		{constants.LocalDistributionK0s, constants.LocalNetworkKubeRouter, ""},
+		{constants.LocalDistributionK0s, "cillium", "set it to cilium or kube-router"},
+		{constants.LocalDistributionK3d, "", ""},
+		{constants.LocalDistributionK3d, constants.LocalNetworkCilium, "cloud.local.network is for k0s only"},
+	} {
+		err := validateLocalNetwork(&config.LocalConfig{Distribution: tc.distribution, Network: tc.network})
+		if tc.want == "" {
+			require.NoError(t, err, tc)
+			continue
+		}
+		require.ErrorContains(t, err, tc.want, tc)
+	}
+	require.NoError(t, validateLocalNetwork(nil))
 }

@@ -41,6 +41,12 @@ var (
 	KubeaidDeployKeySecretTemplateName = "sealed-secrets/argocd/repo-kubeaid.yaml.tmpl"
 )
 
+// CiliumTemplateNames are the Cilium ArgoCD App + values templates.
+var CiliumTemplateNames = []string{
+	"argocd-apps/templates/cilium.yaml.tmpl",
+	"argocd-apps/values-cilium.yaml.tmpl",
+}
+
 // Common template names (for clusters being provisioned in any of the supported cloud providers).
 var (
 	CommonCloudSpecificNonSecretTemplateNames = []string{

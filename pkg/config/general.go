@@ -1104,6 +1104,10 @@ type (
 		// What runs the cluster : k3d (K3s in Docker) or k0s (installed on this machine, Linux only).
 		Distribution string `yaml:"distribution" default:"k3d" validate:"omitempty,oneof=k3d k0s"`
 
+		// The cluster's network, with k0s only : cilium, the default, or kube-router, k0s's own. It
+		// can't change once the cluster is installed.
+		Network string `yaml:"network" validate:"omitempty,oneof=cilium kube-router"`
+
 		// Address other machines on the LAN reach this one on. Empty means only this machine. With k0s,
 		// the API listens on every interface either way, like any Kubernetes node's : the address only
 		// goes in its certificate and in a kubeconfig for the other machines.

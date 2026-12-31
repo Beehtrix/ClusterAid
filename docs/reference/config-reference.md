@@ -857,6 +857,7 @@ See GeneralConfig.KubeaidStoragectl for when to set it.</p>
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | distribution | `string` | k3d | What runs the cluster : k3d (K3s in Docker) or k0s (installed on this machine, Linux only).<br> |
+| network | `string` |  | The cluster's network, with k0s only : cilium, the default, or kube-router, k0s's own. It<br>can't change once the cluster is installed.<br> |
 | lanAddress | `string` |  | Address other machines on the LAN reach this one on. Empty means only this machine. With k0s,<br>the API listens on every interface either way, like any Kubernetes node's : the address only<br>goes in its certificate and in a kubeconfig for the other machines.<br> |
 
 ## NetBirdClusterProxyConfig

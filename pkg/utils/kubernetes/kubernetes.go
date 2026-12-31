@@ -27,6 +27,7 @@ import (
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	k8sclientset "k8s.io/client-go/kubernetes"
 	restclient "k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -388,6 +389,18 @@ func UseVanillaControlPlaneLabel(ctx context.Context, clusterClient client.Clien
 		if err := clusterClient.Update(ctx, node); err != nil {
 			return fmt.Errorf("updating node %q labels: %w", node.Name, err)
 		}
+	}
+	return nil
+}
+
+// WaitForAPI waits until the API server kubeconfigPath points at answers.
+func WaitForAPI(ctx context.Context, kubeconfigPath string, timeout time.Duration) error {
+	err := wait.PollUntilContextTimeout(ctx, 2*time.Second, timeout, true, func(ctx context.Context) (bool, error) {
+		clusterClient, err := CreateKubernetesClient(ctx, kubeconfigPath)
+		return err == nil && clusterClient.List(ctx, &coreV1.NodeList{}) == nil, nil
+	})
+	if err != nil {
+		return fmt.Errorf("the Kubernetes API didn't answer within %s", progress.FormatDuration(timeout))
 	}
 	return nil
 }

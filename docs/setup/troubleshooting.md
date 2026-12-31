@@ -191,8 +191,7 @@ before you run either command again.
 
 A kernel update replaced the running kernel's modules, and the machine wasn't
 rebooted. The CNI can't load the network modules it needs, so the nodes would never
-get Ready (on k0s, kube-router logs `ipset: Kernel error received: set type not
-supported`). Reboot the machine and run the command again.
+get Ready. Reboot the machine and run the command again.
 
 It stops the run when the machine's node isn't Ready: a new machine, or one where
 an earlier run failed on this. A machine whose node is Ready keeps the modules it

@@ -7,6 +7,22 @@ cilium:
   k8sServicePort: {{ .ControlPlaneEndpointPort }}
   {{- end }}
 
+  {{- if .LocalK0s }}
+  # LoadBalancer Services, like Traefik's, get this machine's address : nothing else gives them one.
+  nodeIPAM:
+    enabled: true
+  defaultLBServiceIPAM: nodeipam
+  # Else a Service's loadBalancerSourceRanges leave its NodePort open to everyone.
+  bpf:
+    lbSourceRangeAllTypes: true
+  {{- end }}
+
+  {{- if .CiliumWithoutEnvoy }}
+  # This machine's kernel can't run Envoy. Only HTTP rules in network policies need it.
+  envoy:
+    enabled: false
+  {{- end }}
+
   {{- if .HetznerBareMetalFirewallEnabled }}
   # Enable the eBPF host-endpoint datapath so CiliumClusterwideNetworkPolicy
   # rules on the host endpoint are enforced. Paired with hostNetworkPolicy below.

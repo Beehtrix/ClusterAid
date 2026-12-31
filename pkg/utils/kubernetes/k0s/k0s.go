@@ -48,8 +48,21 @@ const APIAddress = "https://127.0.0.1:6443"
 type k0sctlConfigValues struct {
 	Name, Version, LANAddress string
 
+	// Cilium leaves the network to the Cilium clusteraid installs, else k0s runs its kube-router.
+	Cilium bool
+
 	// Set only when this machine's addresses are inside k0s's default CIDRs.
 	ServiceCIDR, PodCIDR string
+}
+
+// networkProviderCustom is k0s's network provider that installs none.
+const networkProviderCustom = "custom"
+
+// UsesCilium reports whether the cluster this k0sctl config installs has Cilium, or k0s's
+// kube-router.
+func UsesCilium(cluster *v1beta1.Cluster) bool {
+	provider, _ := cluster.Spec.K0s.Config.Dig("spec", "network", "provider").(string)
+	return provider == networkProviderCustom
 }
 
 // k0s's default service and pod CIDRs come first. When this machine's addresses are inside one,
@@ -209,7 +222,7 @@ func WriteConfig(ctx context.Context, k0sVersion string, installed bool) (*v1bet
 		Version:    k0sVersion,
 		LANAddress: config.ParsedGeneralConfig.Cloud.Local.LANAddress,
 	}
-	if err := pickCIDRs(&values, installed); err != nil {
+	if err := pickNetwork(&values, installed); err != nil {
 		return nil, err
 	}
 	content := templateUtils.ParseAndExecuteTemplate(ctx, &templates, templateNameK0sctlConfig, values)
@@ -224,23 +237,26 @@ func WriteConfig(ctx context.Context, k0sVersion string, installed bool) (*v1bet
 	return parseConfig(content, path)
 }
 
-// pickCIDRs sets the CIDRs of a new install. An installed cluster can't change them, and its own
-// pod network is on this machine by then : it keeps the ones its k0sctl config has. A k0sctl
-// config left from a cluster that's gone, or an install that failed before k0s was on the machine,
-// doesn't count : the machine may have joined a network inside its CIDRs since.
-func pickCIDRs(values *k0sctlConfigValues, installed bool) error {
+// pickNetwork gives a new install the network general.yaml picks, and free CIDRs. An installed
+// cluster can't change them, and its own pod network is on this machine by then : it keeps the ones
+// its k0sctl config has. A k0sctl config left from a cluster that's gone, or an install that failed
+// before k0s was on the machine, doesn't count : the machine may have joined a network inside its
+// CIDRs since.
+func pickNetwork(values *k0sctlConfigValues, installed bool) error {
 	if installed {
 		previous, err := ReadConfig()
 		if err != nil {
 			return err
 		}
 		if previous != nil {
+			values.Cilium = UsesCilium(previous)
 			values.ServiceCIDR, _ = previous.Spec.K0s.Config.Dig("spec", "network", "serviceCIDR").(string)
 			values.PodCIDR, _ = previous.Spec.K0s.Config.Dig("spec", "network", "podCIDR").(string)
 			return nil
 		}
 	}
 
+	values.Cilium = !config.LocalKubeRouterEnabled()
 	networks, err := hostNetworksFn()
 	if err != nil {
 		return fmt.Errorf("listing this machine's addresses: %w", err)
@@ -438,16 +454,21 @@ func IsInstalledCluster(ctx context.Context) (same, known bool, err error) {
 	return bytes.Equal(bytes.TrimSpace(kept), bytes.TrimSpace(onMachine)), true, nil
 }
 
-// asRoot runs a command as root, with stdin as its input : directly as root, else with sudo,
-// which EnsureSudo has asked for the password of.
-func asRoot(ctx context.Context, stdin string, args ...string) error {
+// rootCommand is a command that runs as root : directly as root, else with sudo, which EnsureSudo has
+// asked for the password of.
+func rootCommand(ctx context.Context, args ...string) *exec.Cmd {
 	if os.Geteuid() != 0 {
 		args = append([]string{"sudo", "-n"}, args...)
 	}
-	command := exec.CommandContext(ctx, args[0], args[1:]...) //nolint:gosec // fixed commands
+	return exec.CommandContext(ctx, args[0], args[1:]...) //nolint:gosec // fixed commands
+}
+
+// asRoot runs a command as root, with stdin as its input.
+func asRoot(ctx context.Context, stdin string, args ...string) error {
+	command := rootCommand(ctx, args...)
 	command.Stdin = strings.NewReader(stdin)
 	if output, err := command.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
+		return fmt.Errorf("%s: %w: %s", strings.Join(command.Args, " "), err, strings.TrimSpace(string(output)))
 	}
 	return nil
 }
@@ -501,19 +522,53 @@ func KeepSudo(ctx context.Context) {
 	}()
 }
 
-// k0sPorts are the ports k0s listens on : the API, k0s's join API, konnectivity, etcd and the
-// kubelet.
-var k0sPorts = []int{6443, 9443, 8132, 2380, 10250}
+var (
+	// k0sPorts are the ports k0s listens on : the API, k0s's join API, konnectivity, etcd and the
+	// kubelet.
+	k0sPorts = []int{6443, 9443, 8132, 2380, 10250}
 
-// CheckPortsFree says which port k0s needs is taken, often by another Kubernetes on this machine.
+	// ciliumPorts are the ports Cilium's pods listen on : health, Hubble, APIs, Envoy and metrics. When one
+	// is taken, its pod can't start, and the node may never get Ready.
+	ciliumPorts = []int{4240, 4244, 9234, 9878, 9879, 9890, 9891, 9963, 9964, 9965}
+
+	// ciliumVXLANPort is the UDP port of Cilium's network link.
+	ciliumVXLANPort = 8472
+)
+
+// CheckPortsFree says which port the cluster needs is taken, often by another Kubernetes on this
+// machine.
 func CheckPortsFree() error {
-	for _, port := range k0sPorts {
+	ports := k0sPorts
+	if !config.LocalKubeRouterEnabled() {
+		ports = slices.Concat(k0sPorts, ciliumPorts)
+	}
+	for _, port := range ports {
 		listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 		if err != nil {
+			instead := "or use local-k3d"
+			if slices.Contains(ciliumPorts, port) {
+				instead = "or set cloud.local.network to kube-router"
+			}
 			return fmt.Errorf("port %d is taken, probably by another Kubernetes on this machine (k3s, microk8s, kind), "+
-				"and k0s needs it: 'sudo ss -ltnp sport = :%d' shows what uses it. Stop that, or use local-k3d", port, port)
+				"and the cluster needs it: 'sudo ss -ltnp sport = :%d' shows what uses it. Stop that, %s", port, port, instead)
 		}
 		_ = listener.Close()
 	}
 	return nil
+}
+
+// CheckVXLANPortFree says when a network link holds the port of Cilium's, as k3s's flannel.1 does,
+// also once k3s is stopped. The node would get Ready, but no pod with an address of its own. It's for
+// after RemoveCilium: Cilium's own link of a cluster that's gone holds the port too.
+func CheckVXLANPortFree() error {
+	if config.LocalKubeRouterEnabled() {
+		return nil
+	}
+	conn, err := net.ListenPacket("udp", fmt.Sprintf(":%d", ciliumVXLANPort))
+	if err != nil {
+		return fmt.Errorf("UDP port %d is taken, and Cilium needs it, most likely by a network link another Kubernetes left: "+
+			"'ip -d link show type vxlan' shows it. k3s-killall.sh removes k3s's, and 'sudo ip link delete <name>' any other. "+
+			"Or set cloud.local.network to kube-router", ciliumVXLANPort)
+	}
+	return conn.Close()
 }

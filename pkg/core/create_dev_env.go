@@ -116,12 +116,14 @@ func CreateDevEnv(ctx context.Context, args *CreateDevEnvArgs) {
 		warnAboutK3DCluster(ctx, resolveManagementClusterName(args.ManagementClusterName))
 		k0sVersion, err := k0s.Release(ctx, installedK0sVersionFn(ctx))
 		assert.AssertErrNil(ctx, err, "No k0s release for cluster.k8sVersion")
+		// k0s's Cilium comes from KubeAid. Bootstrap has it by now, 'devenv create' doesn't.
+		cloneAndCheckKubeAidFn(ctx, gitAuthMethod, true, !args.SkipMonitoringSetup)
 		err = applyLocalK0sFn(ctx, k0sVersion)
 		assert.AssertErrNil(ctx, err, "Failed installing k0s on this machine")
 	} else {
 		if globals.CloudProviderName == constants.CloudProviderLocal && k0sInstalledFn() {
 			printWarning(ctx, "k0s still runs on this machine, unused by this K3D cluster",
-				"Delete it if you don't need it: "+ui.Command("sudo k0s reset")+", then reboot")
+				"To delete it, set cloud.local.distribution to k0s, run "+ui.Command("clusteraid cluster delete main")+", then set it back and bootstrap again")
 		}
 		clusterName := resolveManagementClusterName(args.ManagementClusterName)
 		err = k3d.CreateK3DCluster(ctx, clusterName)
